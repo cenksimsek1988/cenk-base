@@ -29,11 +29,12 @@ spec.loader.exec_module(P)
 
 # The key list of a made-up plugin, acme: cenk-base knows none of it and reads it from the folder acme names.
 ACME = {"topic": "acme", "about": "A made-up plugin.", "keys": {
-    "drafts": {"type": "bool", "default": False, "meaning": "Acme may draft.", "read_by": ["acme"]},
+    "drafts": {"type": "bool", "default": False, "meaning": "Acme may draft.", "read_by": ["acme"],
+               "permission": "full"},
     "tone": {"type": "choice", "allowed": ["plain", "warm"], "default": "plain", "meaning": "How acme writes.",
              "read_by": ["acme"]},
     "facts": {"type": "choices", "allowed": ["a", "b", "c"], "default": [], "meaning": "What acme may fill.",
-              "read_by": ["acme"]},
+              "read_by": ["acme"], "permission": "full"},
     "motto": {"type": "text", "fact": "person.motto", "meaning": "A line acme signs with.", "read_by": ["acme"]}}}
 
 
@@ -389,8 +390,10 @@ class Listing(Base):
         lines = out.splitlines()
         self.assertEqual(lines[0], f"Layers: common {self.path} (no folder named: a folder's own values are not shown)")
         for line in ("contact.preferred_channel = teams (common)", "contact.email = jane@example.com (fact person.email)",
-                     "contact.allowed_channels = email, phone (default)", "consent.optional = false (default)",
-                     "acme.facts = none (default)", "contact.teams = none (default)"):
+                     "contact.allowed_channels = email, phone (default)",
+                     "consent.optional = false (default) [permission, set by name only]",
+                     "consent.required_to_apply = false (default) [permission]",
+                     "acme.facts = none (default) [permission]", "contact.teams = none (default)"):
             self.assertIn(line, lines)
         after = lines[lines.index("contact.preferred_channel = teams (common)") + 1]
         self.assertEqual(after, "    one of: email, phone, teams, whatsapp, linkedin. The one channel named where a "
@@ -437,7 +440,7 @@ class Listing(Base):
                 "NOTE settings.common.mode (common): no loaded key list names this key.",
                 "NOTE settings.other (common): no key list names this topic; its plugin has to ship one "
                 "(setting-keys/other.json).",
-                "contact.preferred_channel = ? (not allowed)", "acme.facts = ? (not allowed)"):
+                "contact.preferred_channel = ? (not allowed)", "acme.facts = ? (not allowed) [permission]"):
             self.assertIn(line, out.splitlines())
         code, out, err = self.run_main("list", "consent", folder=True)  # none of it is about consent
         self.assertEqual((code, err), (0, ""))
@@ -517,12 +520,128 @@ class Lists(Base):
                         {"type": "text", "allowed": None, "default": "none"}):
             self.broken(self.with_key(**changes))
 
+    def test_permissions(self):
+        self.profile({})
+        for changes in ({"permission": "yes"}, {"permission": True}, {"permission": "full"},
+                        {"type": "choices", "default": ["plain"], "permission": "full"}):
+            self.broken(self.with_key(**changes))  # a word, not a mark; a choice is no permission; default not off
+        bool_key = {"topic": "acme", "keys": {"drafts": dict(ACME["keys"]["drafts"], default=True)}}
+        self.assertIn("its default is off", self.broken(bool_key))
+        text_key = {"topic": "acme", "keys": {"motto": dict(ACME["keys"]["motto"], permission="by-name")}}
+        self.broken(text_key)
+
     def test_folder_named_but_missing(self):
         self.profile({})
         with self.assertRaises(P.ProfileError) as e:
             P.key_lists([os.path.join(self.tmp, "no-such")])
         self.assertEqual(e.exception.code, 1)
         self.assertEqual(sorted(P.key_lists([self.keys, self.keys])), ["acme", "consent", "contact"])  # named twice
+
+
+class Full(Base):
+    """Full mode: every permission on in one write, after the person's yes to the list it prints."""
+
+    def setUp(self):
+        super().setUp()
+        self.profile({"person": {"name": "Ada Lovelace"}, "excluded": ["Acme Corp"]})
+
+    def test_asks_first_with_the_list(self):
+        before = raw(self.path)
+        code, out, err = self.run_main("full")
+        self.assertEqual(code, 1)
+        self.assertIn("3 settings: nothing was written. Ask the person first", err)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], f"Permissions ({self.path}):")
+        self.assertEqual([line.split(":")[0] for line in lines[1:]],
+                         ["  acme.drafts", "  acme.facts", "  consent.required_to_apply", "  consent.optional"])
+        self.assertIn("  acme.facts: none (default) -> a, b, c. What acme may fill.", lines)
+        self.assertIn("  consent.required_to_apply: false (default) -> true. Claude may tick a consent that a form "
+                      "requires to send the application: its privacy notice, the use of the data for this "
+                      "application.", lines)
+        self.assertTrue([line for line in lines
+                         if line.startswith("  consent.optional: false (default), stays: set by its own name only.")])
+        self.assertEqual(raw(self.path), before)
+
+    def test_on_then_off(self):
+        code, out, _ = self.run_main("full", "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn("set 3 permissions in", out.splitlines()[-1])
+        data = read(self.path)
+        self.assertEqual(data["settings"], {"acme": {"drafts": True, "facts": ["a", "b", "c"]},
+                                            "consent": {"required_to_apply": True}})
+        self.assertEqual((data["person"], data["excluded"]), ({"name": "Ada Lovelace"}, ["Acme Corp"]))
+        self.assertNotIn("history", data)  # nothing was replaced
+        self.assertEqual(self.run_main("full", "--yes")[1].splitlines()[-1], "nothing to change")
+        self.assertEqual(self.run_main("get", "consent", "optional"), (0, "false", ""))  # by name only
+        self.assertEqual(self.run_main("set", "settings.consent.optional", "yes", "--yes")[0], 0)
+        code, out, _ = self.run_main("list", "--permissions")
+        rows = [line for line in out.splitlines()[1:] if not line.startswith("    ")]
+        self.assertEqual(rows, ["acme.drafts = true (common) [permission]",
+                                "acme.facts = a, b, c (common) [permission]",
+                                "consent.required_to_apply = true (common) [permission]",
+                                "consent.optional = true (common) [permission, set by name only]"])
+        self.assertEqual(self.run_main("set", "settings.acme.drafts", "no", "--old", "yes", "--yes")[0], 0)  # one
+        self.assertEqual(self.run_main("full", "--off")[0], 1)
+        code, out, _ = self.run_main("full", "--off", "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn("  acme.drafts: false (common), already false there. Acme may draft.", out.splitlines())
+        data = read(self.path)
+        self.assertEqual(data["settings"], {"acme": {"drafts": False, "facts": []},
+                                            "consent": {"required_to_apply": False, "optional": False}})
+        self.assertEqual(len(data["history"]), 4)  # drafts by name, then facts, required_to_apply and optional
+
+    def test_a_later_permission_stays_off(self):
+        self.assertEqual(self.run_main("full", "--yes")[0], 0)
+        send = {"type": "bool", "default": False, "permission": "full", "meaning": "Acme may send.",
+                "read_by": ["acme"]}
+        write(os.path.join(self.keys, "acme.json"), dict(ACME, keys=dict(ACME["keys"], send=send)))
+        self.assertEqual(self.run_main("get", "acme", "send"), (0, "false", ""))
+        self.assertIn("acme.send = false (default) [permission]", self.run_main("list", "--permissions")[1])
+        code, out, _ = self.run_main("full")
+        self.assertEqual(code, 1)
+        self.assertIn("  acme.send: false (default) -> true. Acme may send.", out.splitlines())
+
+    def test_layers(self):
+        self.assertIn("--here", self.refused(2, "full", "--yes", folder=True))
+        self.refused(2, "full", "--yes", "--here")  # no folder named
+        self.refused(2, "full", "consent")
+        self.refused(2, "list", "--off")
+        code, out, err = self.run_main("full", "--here", folder=True)
+        self.assertEqual(code, 1)
+        self.assertIn(f"for this folder only ({self.here})", err)
+        self.assertEqual(self.run_main("full", "--here", "--yes", folder=True)[0], 0)
+        self.assertEqual(read(self.here)["settings"]["consent"], {"required_to_apply": True})
+        self.assertNotIn("settings", read(self.path))
+        code, out, _ = self.run_main("full", "--common", "--off", folder=True)
+        self.assertEqual(code, 0)  # nothing on in the profile: nothing to turn off there
+        code, out, _ = self.run_main("full", "--common", folder=True)
+        self.assertIn("  consent.required_to_apply: true (folder) -> true. (the folder's own value stays in force "
+                      "there)", out)
+        self.assertEqual(self.run_main("get", "consent", "required_to_apply", folder=True), (0, "true", ""))
+
+    def test_old_forms_and_no_profile(self):
+        self.profile({"settings": {"consent": {"required_to_apply": "yes"}}})
+        code, out, _ = self.run_main("full", "--yes")
+        self.assertIn("  consent.required_to_apply: true (common), already true there.", out)
+        os.remove(self.path)
+        self.assertIn("No profile", self.refused(1, "full", "--yes"))
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_set_many_compare_and_set(self):
+        self.profile({"settings": {"consent": {"required_to_apply": False}}})
+        before = raw(self.path)
+        changes = [("settings.acme.drafts", P.ABSENT, True), ("settings.consent.required_to_apply", True, True)]
+        with self.assertRaises(P.ProfileError) as e:  # another session changed one since the list was read
+            P.set_many(changes, yes=True)
+        self.assertEqual(e.exception.code, 3)
+        self.assertEqual(raw(self.path), before)
+        with self.assertRaises(P.ProfileError) as e:
+            P.set_many(changes)
+        self.assertEqual(e.exception.code, 1)
+        with self.assertRaises(P.ProfileError) as e:
+            P.set_many([("person.name", P.ABSENT, "x")], yes=True)
+        self.assertEqual(e.exception.code, 2)
+        self.assertEqual(P.set_many([("settings.acme.drafts", P.ABSENT, True)], yes=True), (self.path, 1))
 
 
 class Files(Base):

@@ -23,9 +23,11 @@ python -I profile.py [--keys <folder>]... [--folder <dir>] <command>      (pytho
                                      held value the key does not take: exit 1. get settings.<topic>.<key> is the same
   get <key>                          one value: a string as it is, anything else as JSON; [n] picks a list item.
                                      Example: get person.languages[0].level
-  list [<topic>] [--json]            every listed setting: its value, where it comes from and what it overrides, what
+  list [<topic>] [--json] [--permissions]
+                                     every listed setting: its value, where it comes from and what it overrides, what
                                      it takes, its meaning and who reads it; then NOTE and PROBLEM lines (a key set
-                                     that no list names, a value its key does not take). Exit 1 with a PROBLEM
+                                     that no list names, a value its key does not take). Exit 1 with a PROBLEM.
+                                     --permissions: the permissions only
   set <key> <value|-> [--old <value>] [--yes] [--here|--common]
                                      compare-and-set: writes only when the file holds the --old value there (absent
                                      when --old is not given); - reads the value or the --old value from stdin, for
@@ -36,6 +38,11 @@ python -I profile.py [--keys <folder>]... [--folder <dir>] <command>      (pytho
                                      set person.phone '"+1 555 0100"'
   erase <key> [--yes] [--here|--common]
                                      the value and every trace of it in history
+  full [--off] [--yes] [--here|--common]
+                                     full mode: every permission on in one write (true, or every allowed word), after
+                                     the person's yes to the list it prints; one set only by its own name stays. Without
+                                     --yes it prints the list, writes nothing and exits 1. --off: every permission back
+                                     to off. One a later version adds stays off until it is set
   create [<folder>]                  a new profile.json in the folder the person chose (default: the suggested one);
                                      a copy of the old profile when only an old place holds one. Refused when a
                                      profile exists, inside a case folder, and when CENK_HOME names another folder
@@ -57,7 +64,9 @@ with --folder (from Python: folder). get reads, first match wins: that file's se
 settings.<topic>, the profile's settings.common, the key's profile fact, the listed default. With a folder named, a
 setting's set or erase says where it applies: --here (that folder only) or --common (the profile, every cenk plugin).
 A topic no loaded key list names is read and written as before 0.3.0, with a line on stderr, until its plugin ships
-one. From Python: read_setting, settings_report.
+one. From Python: read_setting, settings_report. A key list marks a permission, what a session may do for the person,
+with "permission": "full" (full sets it) or "by-name" (set by its own name only); a permission's default is off.
+Nothing a setting cannot allow is a key: a password, an ID number, a CAPTCHA, a new account.
 
 A key under settings decides what sessions may do: set and erase change one only with --yes, given after the person's
 yes for that key, value and layer in the chat. Without it they write nothing, exit 1 and print the key, the old and
@@ -114,7 +123,10 @@ NONE = "none"  # how "no value" prints and is typed: an empty choices list, a te
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 WORDS = {"yes": True, "true": True, "no": False, "false": False}
 LIST_FIELDS = {"topic", "about", "keys"}
-KEY_FIELDS = {"type", "allowed", "default", "fact", "meaning", "read_by"}
+KEY_FIELDS = {"type", "allowed", "default", "fact", "meaning", "read_by", "permission"}
+# A permission: what a session may do for the person. "full": the full command sets it on (true, or every allowed
+# word); "by-name": listed with the permissions, set only by its own name. Its default is off: false, or no word.
+PERMISSIONS = ("full", "by-name")
 COMMON = "common"  # the profile's settings.common: read for every topic after the topic's own section
 
 
@@ -597,6 +609,46 @@ def erase(key, yes=False, file=None, layer=None, **where):
         return path, changed
 
 
+def set_many(changes, yes=False, file=None, layer=None, **where):
+    """Several settings in one write, each compare-and-set: changes [(key, old, new)], keys under settings, old the
+    value read before (ABSENT: none). Every key is checked before anything is written: one that holds another value
+    than its old is ProfileError code 3 and nothing is written; without yes, code 1. A replaced value goes into
+    history, one line per key. file and layer: as for set_value. Returns (path, how many changed)."""
+    if not yes:
+        raise ProfileError(f"{len(changes)} settings{' for ' + layer if layer else ''}: nothing was written. Ask the "
+                           "person first, showing each key with its old and new value; after their yes, run again "
+                           "with --yes.", 1)
+    with locked(file or write_target(**where)):
+        path, data = file_for_write(["settings"], file, **where)
+        sweep(path)
+        planned = []
+        for key, old, new in changes:
+            parts = writable_key(key)
+            if not is_setting(parts):
+                raise ProfileError(f"{key} is not a setting: nothing was written.", 2)
+            node = data
+            for i, part in enumerate(parts[:-1]):
+                node = node.get(part, {}) if isinstance(node, dict) else None
+                if not isinstance(node, dict):
+                    raise ProfileError(f"{'.'.join(parts[:i + 1])} is not an object: nothing was written.", 1)
+            current = node.get(parts[-1], ABSENT)
+            if not same(current, old):
+                raise ProfileError(f"{key} holds {shown(current)}, not {shown(old)}: nothing was written. Another "
+                                   "session changed it; show the person the list again.", 3)
+            planned.append((key, parts, current, new))
+        today = datetime.date.today().isoformat()
+        for key, parts, current, new in planned:
+            parent = data
+            for part in parts[:-1]:
+                parent = parent.setdefault(part, {})
+            parent[parts[-1]] = new
+            if current is not ABSENT:
+                data.setdefault("history", []).append({"date": today, "field": key, "old": current, "new": new})
+        if planned:
+            write_atomic(path, data)
+        return path, len(planned)
+
+
 def cloud_note(path):
     """What the person still has to do after an erase: a cloud drive keeps earlier versions of the file."""
     norm = path.replace("\\", "/")
@@ -769,7 +821,11 @@ def check_key(file, name, spec):
             ok = False
         if not ok:
             raise broken_list(file, f'the fact of key "{name}" must be a profile key outside settings, on a text key')
-    clean = {"type": kind, "allowed": allowed, "fact": fact, "meaning": meaning.strip(), "read_by": list(readers)}
+    permission = spec.get("permission")
+    if permission is not None and (permission not in PERMISSIONS or kind not in ("bool", "choices")):
+        raise broken_list(file, f'key "{name}": a permission is "full" or "by-name", on a bool or a choices key')
+    clean = {"type": kind, "allowed": allowed, "fact": fact, "meaning": meaning.strip(), "read_by": list(readers),
+             "permission": permission}
     if "default" in spec:
         try:
             clean["default"] = checked(clean, spec["default"], False)
@@ -780,7 +836,14 @@ def check_key(file, name, spec):
         clean["default"] = None  # a text may have no value: it prints as none
     else:
         raise broken_list(file, f'key "{name}" needs a default')
+    if permission and clean["default"] not in (False, []):
+        raise broken_list(file, f'key "{name}" is a permission: its default is off (false, or [])')
     return clean
+
+
+def full_value(spec):
+    """A permission's value when it is on: true, or every allowed word."""
+    return True if spec["type"] == "bool" else list(spec["allowed"])
 
 
 def key_lists(key_dirs=()):
@@ -1009,7 +1072,8 @@ def settings_report(profile, key_dirs=(), folder=None, topic=None):
     for name in sorted(lists) if topic is None else [topic]:
         for key, spec in lists[name]["keys"].items():
             row = {"topic": name, "key": key, "type": spec["type"], "allowed": spec["allowed"],
-                   "default": spec["default"], "meaning": spec["meaning"], "read_by": spec["read_by"]}
+                   "default": spec["default"], "meaning": spec["meaning"], "read_by": spec["read_by"],
+                   "permission": spec["permission"]}
             try:
                 value, source, below = in_force(spec, name, key, found, profile)
                 row.update(value=value, text=setting_text(value), source=source,
@@ -1028,7 +1092,8 @@ def report_lines(report):
              + ("" if folder else " (no folder named: a folder's own values are not shown)")]
     for row in report["rows"]:
         below = f"; {row['below']['source']}: {row['below']['text']}" if row["below"] else ""
-        lines.append(f"{row['topic']}.{row['key']} = {row['text']} ({row['source']}{below})")
+        mark = {"full": " [permission]", "by-name": " [permission, set by name only]"}.get(row["permission"], "")
+        lines.append(f"{row['topic']}.{row['key']} = {row['text']} ({row['source']}{below}){mark}")
         lines.append(f"    {takes(row)}. {row['meaning']} Read by: {', '.join(row['read_by'])}.")
     lines += [f"NOTE {note}" for note in report["notes"]]
     lines += [f"PROBLEM {problem}" for problem in report["problems"]]
@@ -1064,10 +1129,52 @@ def parse_value(text, what):
 
 
 USAGE = ("usage: profile.py [--keys <folder>]... [--folder <dir>] home | path | get <topic> <key> | get <key> | "
-         "list [<topic>] [--json] | set <key> <value|-> [--old <value>] [--yes] [--here|--common] | "
-         "erase <key> [--yes] [--here|--common] | create [<folder>] | pin <folder> [--yes]")
-FLAGS = {"--yes": ("set", "erase", "pin"), "--here": ("set", "erase"), "--common": ("set", "erase"),
-         "--json": ("list",)}
+         "list [<topic>] [--json] [--permissions] | set <key> <value|-> [--old <value>] [--yes] [--here|--common] | "
+         "erase <key> [--yes] [--here|--common] | full [--off] [--yes] [--here|--common] | create [<folder>] | "
+         "pin <folder> [--yes]")
+FLAGS = {"--yes": ("set", "erase", "pin", "full"), "--here": ("set", "erase", "full"),
+         "--common": ("set", "erase", "full"), "--json": ("list",), "--permissions": ("list",), "--off": ("full",)}
+
+
+def full_plan(profile, lists, folder, file, off):
+    """(lines, changes) of full: one line per permission (its value in force now, where from, and what full sets in
+    the layer it writes), and the changes [(key, old, new)] for set_many. On: each "full" permission to its full value;
+    a "by-name" one stays. Off: every permission to its default (off). A permission a later version adds is not set
+    by an earlier full: it stays at its default until full or its own set runs again."""
+    found = layers(profile, folder)  # a file that cannot be read stops here
+    target = profile.get("data") or {}
+    if file:
+        try:
+            target = read_json(file) if os.path.exists(file) else {}
+        except (OSError, ValueError) as e:
+            raise ProfileError(f"{file} cannot be read ({e}): nothing was written. Tell the person.", 1)
+    folder_values = found[0][2] if folder and not file else {}
+    seen_from = found if file else layers(profile)  # the layer written and those below it
+    lines, changes = [], []
+    for topic in sorted(lists):
+        for key, spec in lists[topic]["keys"].items():
+            if not spec["permission"]:
+                continue
+            name = f"settings.{topic}.{key}"
+            value, source, _ = in_force(spec, topic, key, found, profile)
+            now = f"{topic}.{key}: {setting_text(value)} ({source})"
+            if spec["permission"] == "by-name" and not off:
+                lines.append(f"{now}, stays: set by its own name only. {spec['meaning']}")
+                continue
+            new = spec["default"] if off else full_value(spec)
+            held = get_in(target, ["settings", topic, key])
+            try:  # the value in force in that layer: what it holds, else what it falls back to
+                same_now = same(in_force(spec, topic, key, seen_from, profile)[0], new)
+            except NotTaken:
+                same_now = False  # it holds a value the key does not take: full replaces it
+            shadow = (isinstance(folder_values.get(topic), dict) and key in folder_values[topic])
+            after = " (the folder's own value stays in force there)" if shadow else ""
+            if same_now:
+                lines.append(f"{now}, already {setting_text(new)} there.{after} {spec['meaning']}")
+                continue
+            lines.append(f"{now} -> {setting_text(new)}.{after} {spec['meaning']}")
+            changes.append((name, held, new))
+    return lines, changes
 
 
 def take_options(argv, key_dirs, folder):
@@ -1236,9 +1343,28 @@ def main(argv, key_dirs=(), folder=None):
             print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2))
         if profile["old"]:
             print(move_message(profile), file=sys.stderr)
+    elif command == "full" and not rest:
+        file, layer = write_layer(["settings"], folder, here, common)
+        profile = load()
+        if file is None and not profile["exists"]:
+            raise ProfileError(missing_message(profile), 1)
+        lists = key_lists(key_dirs)
+        lines, changes = full_plan(profile, lists, folder, file, "--off" in flags)
+        target = file or profile["path"]
+        print(f"Permissions{' for ' + layer if layer else ''} ({target}):" if lines else "No permission is listed.")
+        for line in lines:
+            print(f"  {line}")
+        if not changes:
+            print("nothing to change")
+        else:
+            path, count = set_many(changes, yes, file=file, layer=layer)
+            print(f"set {count} permissions in {path}; each one goes back with set <key> <its off value> --old "
+                  "<its value now> --yes, all with full --off --yes")
     elif command == "list" and len(rest) <= 1:
         profile = load()
         report = settings_report(profile, key_dirs, folder, rest[0] if rest else None)
+        if "--permissions" in flags:
+            report["rows"] = [row for row in report["rows"] if row["permission"]]
         print(json.dumps(report, ensure_ascii=False, indent=2) if "--json" in flags else
               "\n".join(report_lines(report)))
         if profile["old"]:

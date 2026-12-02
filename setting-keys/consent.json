@@ -5,12 +5,14 @@
     "required_to_apply": {
       "type": "bool",
       "default": false,
+      "permission": "full",
       "meaning": "Claude may tick a consent that a form requires to send the application: its privacy notice, the use of the data for this application.",
       "read_by": ["cenk-jobs"]
     },
     "optional": {
       "type": "bool",
       "default": false,
+      "permission": "by-name",
       "meaning": "Claude may tick a consent that a form does not require: mail, talent pools, sharing with other companies.",
       "read_by": ["cenk-jobs"]
     }

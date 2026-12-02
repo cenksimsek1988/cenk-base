@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-02)
+
+- Full mode. A key list marks a permission: `"permission": "full"` (full mode sets it on: true, or every allowed word) or `"by-name"` (listed with the permissions, set only by its own name). A permission is a `bool` or `choices` key whose default is off. `consent.required_to_apply` is `full`, `consent.optional` is `by-name`.
+- `full` prints every permission, its value in force and what it becomes, writes nothing and exits 1 (ask the person first). `full --yes` sets them in one write, compare-and-set on each, one history line per replaced value. `full --off --yes` turns every permission off. With a folder named it takes `--here` or `--common`, as `set` does.
+- `list --permissions` shows the permissions only; `list` marks each `[permission]` or `[permission, set by name only]`.
+- A permission a later version adds stays off: full mode is a one-time set, not a stored mode.
+- From Python: `set_many` (several settings in one write).
+
 ## 0.3.0 (2026-12-02)
 
 - Settings are listed keys: one key list per topic, `setting-keys/<topic>.json`, with each key's type (`bool`, `choice`, `choices`, `text`), allowed words, default, profile fact, meaning and readers. cenk-base lists `contact` (`email`, `phone`, `teams`, `whatsapp`, `linkedin`, `preferred_channel`, `allowed_channels`) and `consent` (`required_to_apply`, `optional`). A plugin lists its own topics in its own folder and names it with `--keys` (`key_dirs` from Python); cenk-base names no plugin.
