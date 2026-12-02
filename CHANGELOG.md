@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 (2026-12-02)
+
+- Coordinator rules: a waiting session stays idle and the coordinator's message resumes it; it is never archived (`references/coordinator.md` synced from workbench 0.43.0).
+
 ## 0.3.3 (2026-12-02)
 
 - `set settings.common.<key> --here` is refused (exit 2): a folder's `cenk-settings.json` has no common section, so nothing would read it there; `--common` writes it to the profile. `erase settings.common.<key> --here` still takes away one written before.

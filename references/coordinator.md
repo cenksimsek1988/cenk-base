@@ -71,5 +71,6 @@ Everything else goes to a session, the project's development session first: test
 ## Archiving
 
 - A sub-session is archived once its hand-off is recorded and it holds nothing open (a form at Submit, a step the person still uses).
+- A session that waits (on a background job, another session, the coordinator) stays idle, never archived: archiving stops it and can remove a worktree another session shares (seen 2 Dec 2026 with cenk-base). When what it waits for is done, the coordinator's message resumes it.
 - The old coordinator archives its finished sub-sessions before it is archived itself.
 - Nothing else is archived without the plugin's rule or the person's yes. One the app will not archive is named to the person.
