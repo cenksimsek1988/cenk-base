@@ -311,6 +311,22 @@ spec.loader.exec_module(module)
 os.replace = lambda *paths: time.sleep(120)
 module.set_value("person.phone", "+1 555 0199")
 """
+# A writer whose replace leaves a moment with no file at all, as on Google Drive for desktop: it holds the lock, the
+# file is gone for <seconds>, then back.
+GAP = """
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("cenk_profile", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with module.locked(sys.argv[2]):
+    with open(sys.argv[2], "rb") as f:
+        kept = f.read()
+    os.remove(sys.argv[2])
+    print("gone", flush=True)
+    time.sleep(float(sys.argv[3]))
+    with open(sys.argv[2], "wb") as f:
+        f.write(kept)
+"""
 
 
 class Writers(Base):
@@ -466,6 +482,55 @@ class Writers(Base):
         self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))  # the lock was freed
         self.assertEqual(self.left_over(), [])  # and the killed writer's copy is gone
         self.assertEqual(read(self.path)["person"], {"name": "Ada Lovelace", "phone": "+1 555 0100"})
+
+    def in_a_replace(self, path, seconds):
+        """Another session in the middle of a replace of path that leaves no file for seconds; stop it with done().
+        A command line started inside the gap needs about 0.5 s to look, so its gap is 3 s: the look falls inside."""
+        writer = subprocess.Popen([sys.executable, "-I", "-c", GAP, LIB, path, seconds], stdout=subprocess.PIPE,
+                                  text=True, encoding="utf-8", env=self.cli_env())
+        self.assertEqual(writer.stdout.readline().strip(), "gone")
+        self.assertFalse(os.path.exists(path))
+        return writer
+
+    def done(self, writer):
+        self.assertEqual(writer.wait(timeout=30), 0)
+        writer.stdout.close()
+
+    def test_replace_with_a_moment_of_no_file(self):
+        """0.3.2: on Google Drive for desktop a replace leaves a moment with no profile.json (3 of 53 reads made during
+        writes said "No profile"). A reader and a writer wait for the writer's lock instead."""
+        for args, want in ((("get", "person.name"), "Ada Lovelace"), (("set", "person.phone", '"+1 555 0100"'), None),
+                           (("path",), None)):
+            writer = self.in_a_replace(self.path, "3")
+            try:
+                code, out, err = self.run_cli(*args)
+            finally:
+                self.done(writer)
+            self.assertEqual(code, 0, f"{args}: {err}")
+            if want:
+                self.assertEqual(out, want, args)
+            if args == ("path",):
+                self.assertTrue(P.same_file(out, self.path), out)
+        self.assertEqual(read(self.path)["person"], {"name": "Ada Lovelace", "phone": "+1 555 0100"})
+
+    def test_lookup_waits_out_a_replace(self):
+        cloud = os.path.join(self.drive, "cenk", "profile.json")
+        write(cloud, {"person": {"name": "Ada Lovelace"}})
+        writer = self.in_a_replace(cloud, "1")
+        try:
+            found = P.locate(**self.where)  # in this process, at once; without the wait: no profile, or a later place
+        finally:
+            self.done(writer)
+        self.assertEqual((found["scope"], found["path"]), ("cloud", cloud))
+
+    def test_no_profile_beside_its_lock_file(self):
+        os.remove(self.path)
+        open(self.path + ".lock", "w").close()  # left by earlier writes; nobody holds it
+        start = time.monotonic()
+        code, out, err = self.run_cli("get", "person.name")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("No profile at", err)
+        self.assertLess(time.monotonic() - start, 5)  # no wait for a lock nobody holds
 
     def test_lock_wait(self):
         try:

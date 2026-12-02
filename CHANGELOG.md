@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 (2026-12-02)
+
+- On Google Drive for desktop a replace leaves a moment with no `profile.json` at all: while one session wrote, 3 of 53 reads and 3 of 30 parallel writes in another answered "No profile at ..., ask the person whether to create it" (0 of 45 on a local disk). A read or a write that finds no profile, or no folder's `cenk-settings.json`, while its lock file is there now waits for that lock and looks again; the lookup of the cenk folder does too. No lock file: no wait.
+
 ## 0.3.1 (2026-12-02)
 
 - Full mode. A key list marks a permission: `"permission": "full"` (full mode sets it on: true, or every allowed word) or `"by-name"` (listed with the permissions, set only by its own name). A permission is a `bool` or `choices` key whose default is off. `consent.required_to_apply` is `full`, `consent.optional` is `by-name`.

@@ -36,6 +36,22 @@ ACME = {"topic": "acme", "about": "A made-up plugin.", "keys": {
     "facts": {"type": "choices", "allowed": ["a", "b", "c"], "default": [], "meaning": "What acme may fill.",
               "read_by": ["acme"], "permission": "full"},
     "motto": {"type": "text", "fact": "person.motto", "meaning": "A line acme signs with.", "read_by": ["acme"]}}}
+# A writer whose replace leaves a moment with no file at all, as on Google Drive for desktop: it holds the lock, the
+# file is gone for <seconds>, then back.
+GAP = """
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("cenk_profile", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with module.locked(sys.argv[2]):
+    with open(sys.argv[2], "rb") as f:
+        kept = f.read()
+    os.remove(sys.argv[2])
+    print("gone", flush=True)
+    time.sleep(float(sys.argv[3]))
+    with open(sys.argv[2], "wb") as f:
+        f.write(kept)
+"""
 
 
 def write(path, data):
@@ -219,6 +235,20 @@ class Folder(Base):
         self.profile({"settings": {"acme": {"tone": "warm"}}})
         self.assertEqual(self.run_main("get", "acme", "tone", folder=True), (0, "warm", ""))
         self.assertFalse(os.path.exists(self.here))  # a read makes no file
+
+    def test_folder_file_in_a_replace(self):
+        """0.3.2: a folder's cenk-settings.json that another session's replace leaves gone for a moment (Google Drive
+        for desktop) is waited for, not read as missing, which would answer with the profile's value."""
+        self.profile({"settings": {"acme": {"tone": "plain"}}})
+        write(self.here, {"settings": {"acme": {"tone": "warm"}}})
+        writer = subprocess.Popen([sys.executable, "-I", "-B", "-c", GAP, LIB, self.here, "1"], stdout=subprocess.PIPE,
+                                  text=True, encoding="utf-8", env=dict(os.environ))
+        try:
+            self.assertEqual(writer.stdout.readline().strip(), "gone")
+            self.assertEqual(self.run_main("get", "acme", "tone", folder=True), (0, "warm", ""))
+        finally:
+            self.assertEqual(writer.wait(timeout=30), 0)
+            writer.stdout.close()
 
     def test_folder_file_that_cannot_be_read(self):
         self.profile({"settings": {"acme": {"tone": "warm"}}})

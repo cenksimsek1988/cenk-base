@@ -8,12 +8,12 @@ A coordinator does four things and nothing else:
 
 - briefs sessions and starts them;
 - relays plans, questions and the person's answers, quoted;
-- keeps the order of landings: checks that a commit's parent is the shared branch's tip, then fast-forwards;
+- keeps the order of landings: checks that a commit's parent is the shared branch's tip and its tree the tested one, then fast-forwards;
 - keeps the records of what is open.
 
 Everything else goes to a session, the project's development session first: tests (the landing run included), builds, file edits, investigations (reading other sessions' transcripts to find a bug, grepping logs), reviews and every long command. Why: a busy coordinator misses messages, since delivery gives up after about 20 s, and its own work costs its whole context on every turn. Example: on 19 Nov 2026, an hour of page checks run for a peer made 8 messages from another session fail.
 
-- Landing: after its commit, the development session runs the full suite and the plugin check on that exact commit with a clean tree and reports the hash, the parent and the counts; the coordinator checks the parent and fast-forwards. Example: `1f37fd3, parent 9b6dbca: 467 passed, 0 failed, 2 skipped; check-plugin all PASS.`
+- Landing: one test run per version. The development session rebases onto the tip, runs the whole suite and the plugin check once on the tree it then commits, and reports the hash, the parent, the tested tree and the counts. The coordinator checks that `git rev-parse <hash>^{tree}` is the tested tree and the parent the tip, then fast-forwards; a moved tip sends the session back to rebase and run once again (the workbench's session rules → "One test run per version"). Example: `1f37fd3, parent 9b6dbca, tree 4c2a1e0: 467 passed, 0 failed, 2 skipped; check-plugin all PASS.`
 - Work a peer asks the coordinator for goes to a session the same way. Example: a peer asks for page checks: start a session for them.
 
 ## One coordinator
@@ -32,6 +32,7 @@ Everything else goes to a session, the project's development session first: test
 ## Briefs and sessions
 
 - One session per piece, the project's development session first; a fresh session only when none fits.
+- Approved work for a project that is not built yet goes to its development session in one brief, built as one version with one test run, not one version per small task. Example: three lessons and a fix in one brief become 0.42.0.
 - A brief stands alone: the goal, the items by name and id, the files, the rules to read, and the hand-off the session ends with.
 - Every brief ends with the questions line, so the rule arrives in the session's first message, whether or not it reads its rules. Example: `Questions: send them with SendMessage to Coordinator · workbench (local_4cb5…) and end your turn; never ask in your chat or the next-step box.`
 - A session can be started only on a turn the person's own message started; on a turn another session's message or a trigger started, propose it as a card the person starts.

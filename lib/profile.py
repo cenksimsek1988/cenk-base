@@ -80,7 +80,9 @@ One writer at a time: set, erase and create hold the operating system's lock on 
 from the read to the replace, so two sessions never write over each other's change. The empty lock file stays; the
 system frees a killed writer's lock. A lock another session still holds after 10 s (CENK_BASE_LOCK_WAIT, seconds):
 exit 1, nothing written; run the command again. A writer that was killed leaves its temporary copy of the profile
-(.profile.json.<pid>.<ms>.tmp); the next set, erase or create removes it.
+(.profile.json.<pid>.<ms>.tmp); the next set, erase or create removes it. On some cloud drives (Google Drive for
+desktop) a replace leaves a moment with no file at all: a read or a write that finds no profile, or no folder's
+cenk-settings.json, while its lock file is there waits for that lock and looks again.
 
 From another plugin's script (the SessionStart hook of cenk-base sets CENK_BASE to its folder; the stdlib has a module
 named profile, so load this one by its path):
@@ -194,7 +196,7 @@ def locate(roots=None, claude_dir=None):
     suggested = os.path.join(roots[0], FOLDER) if roots else os.path.join(claude_dir, FOLDER)
     places = [(os.path.join(root, FOLDER), "cloud") for root in roots] + [(os.path.join(claude_dir, FOLDER), "computer")]
     for home, scope in places:
-        if os.path.exists(os.path.join(home, PROFILE)):
+        if present(os.path.join(home, PROFILE)):
             return {"home": home, "path": os.path.join(home, PROFILE), "scope": scope, "old": False,
                     "suggested": suggested}
     old = [(os.environ.get(OLD_ENV, "").strip(), "old-env"), (workbench_profile_path(claude_dir), "old-setting")]
@@ -219,10 +221,10 @@ def plugin_folder(plugin, **where):
 def load(**where):
     """{home, path, scope, old, suggested, exists, data, error}: data is {} without a readable profile."""
     found = locate(**where)
-    if not found["path"] or not os.path.exists(found["path"]):
+    if not found["path"] or not present(found["path"]):
         return dict(found, exists=False, data={}, error=None)
     try:
-        data = read_json(found["path"])
+        data = read_settled(found["path"])
     except (OSError, ValueError) as e:
         return dict(found, exists=True, data={}, error=str(e))
     if not isinstance(data, dict):
@@ -474,7 +476,32 @@ def write_target(**where):
     """The profile a write locks, or None: none there, or one at an old place, which the read then refuses."""
     found = locate(**where)
     path = found["path"]
-    return path if path and not found["old"] and os.path.exists(path) else None
+    return path if path and not found["old"] and present(path) else None
+
+
+def present(path):
+    """Whether a file cenk-base writes (the profile, a folder's cenk-settings.json) is at path. A replace on some cloud
+    drives leaves a moment with no file at all (Google Drive for desktop, 2 Dec 2026: 3 of 53 reads made during writes
+    found no profile; 0 of 45 on a local disk). A writer replaces only while it holds the lock on <path>.lock, so a
+    look that finds no file but the lock file waits for that lock and looks again. No lock file: no writer, no wait."""
+    if os.path.exists(path):
+        return True
+    if not os.path.exists(path + ".lock"):
+        return False
+    with locked(path):
+        return os.path.exists(path)
+
+
+def read_settled(path):
+    """read_json(path); a file gone between the look and the read while its lock file is there (see present) is read
+    again under that lock."""
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        if not os.path.exists(path + ".lock"):
+            raise
+    with locked(path):
+        return read_json(path)
 
 
 def sweep(path):
@@ -926,9 +953,9 @@ def layers(profile, folder=None):
     if folder:
         file = folder_file(folder)
         data = {}
-        if os.path.exists(file):
+        if present(file):
             try:
-                data = read_json(file)
+                data = read_settled(file)
             except (OSError, ValueError) as e:
                 raise ProfileError(f"The folder's settings {file} cannot be read ({e}). Tell the person.", 1)
             if not isinstance(data, dict):
@@ -1145,7 +1172,7 @@ def full_plan(profile, lists, folder, file, off):
     target = profile.get("data") or {}
     if file:
         try:
-            target = read_json(file) if os.path.exists(file) else {}
+            target = read_settled(file) if present(file) else {}
         except (OSError, ValueError) as e:
             raise ProfileError(f"{file} cannot be read ({e}): nothing was written. Tell the person.", 1)
     folder_values = found[0][2] if folder and not file else {}
@@ -1248,7 +1275,7 @@ def held_now(parts, file):
     """The value the file to write holds at the key now, or ABSENT; ABSENT too when it cannot be read (the write
     itself then says so)."""
     try:
-        data = read_json(file) if file else load()["data"]
+        data = read_settled(file) if file else load()["data"]
     except (OSError, ValueError):
         return ABSENT
     return get_in(data, parts)
@@ -1315,7 +1342,7 @@ def main(argv, key_dirs=(), folder=None):
     if command in ("home", "path") and not rest:
         found = locate()
         print(found["home"] if command == "home" else (found["path"] if found["old"] or (
-            found["path"] and os.path.exists(found["path"])) else ""))
+            found["path"] and present(found["path"])) else ""))
         if found["old"]:
             print(move_message(found), file=sys.stderr)
     elif command == "get" and len(rest) in (1, 2):
