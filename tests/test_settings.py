@@ -215,20 +215,25 @@ class Folder(Base):
     """A plugin's own main folder holds cenk-settings.json: its values win over the profile's."""
 
     def test_order(self):
+        """The folder's value, the topic's own, settings.common, the profile fact (a text key's), the default: each
+        answer written out, not computed by the code under test."""
+        self.profile({})
+        self.assertEqual(self.run_main("get", "acme", "motto", folder=True), (0, "none", ""))  # no fact, no default
         self.profile({"person": {"motto": "Onward"}})
-        steps = (("motto", "Onward", "common", "Common line", "work line"), ("tone", "plain", "common", "warm", "plain"),
-                 ("facts", "none", "common", ["a"], ["b", "c"]), ("drafts", "false", "common", True, False))
-        for key, first, _, common, here in steps:
+        steps = (("motto", "Onward", "Common line", "Common line", "work line", "work line"),
+                 ("tone", "plain", "warm", "warm", "plain", "plain"),
+                 ("facts", "none", ["a"], "a", ["b", "c"], "b, c"),
+                 ("drafts", "false", True, "true", False, "false"))
+        for key, first, common, common_text, here, here_text in steps:
             self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, first, ""), key)
             P.set_value(f"settings.common.{key}", common, yes=True)
-            text = P.setting_text(common)
-            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, text, ""), key)
+            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, common_text, ""), key)
             P.set_value(f"settings.acme.{key}", common, yes=True)
             P.set_value(f"settings.common.{key}", here, old=common, yes=True)  # the topic's own wins over common
-            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, text, ""), key)
+            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, common_text, ""), key)
             P.set_value(f"settings.acme.{key}", here, yes=True, file=self.here)
-            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, P.setting_text(here), ""), key)
-            self.assertEqual(self.run_main("get", "acme", key), (0, text, ""), key)  # no folder named: the profile
+            self.assertEqual(self.run_main("get", "acme", key, folder=True), (0, here_text, ""), key)
+            self.assertEqual(self.run_main("get", "acme", key), (0, common_text, ""), key)  # no folder: the profile
         self.assertEqual(P.read_setting(P.load(), "acme", "facts", [self.keys], self.work), ["b", "c"])
 
     def test_folder_without_the_file(self):
@@ -285,6 +290,17 @@ class Folder(Base):
         self.assertEqual(read(self.path), {"settings": {"acme": {"drafts": True}}})
         self.assertEqual(self.run_main("set", "person.phone", '"+1 555 0100"', folder=True)[0], 0)  # a fact: no flag
 
+    def test_common_is_the_profiles_only(self):
+        """0.3.3: settings.common in a folder's file is read by nothing; set refuses it, erase still takes one away."""
+        self.profile({})
+        err = self.refused(2, "set", "settings.common.tone", "warm", "--here", "--yes", folder=True)
+        self.assertIn("Use --common", err)
+        self.assertFalse(os.path.exists(self.here))
+        self.assertEqual(self.run_main("set", "settings.common.tone", "warm", "--common", "--yes", folder=True)[0], 0)
+        write(self.here, {"settings": {"common": {"tone": "warm"}}})  # written before 0.3.3
+        self.assertEqual(self.run_main("erase", "settings.common.tone", "--here", "--yes", folder=True)[0], 0)
+        self.assertEqual(read(self.here), {"settings": {"common": {}}})
+
     def test_folder_writes_like_the_profile(self):
         """Compare-and-set, history, erase and the lock, on the folder's file."""
         self.profile({})
@@ -299,7 +315,8 @@ class Folder(Base):
             try:
                 held = subprocess.run([sys.executable, "-I", "-B", LIB, "--keys", self.keys, "--folder", self.work, "set",
                                        "settings.acme.tone", "warm", "--old", "plain", "--here", "--yes"],
-                                      capture_output=True, text=True, env=dict(os.environ))
+                                      capture_output=True, text=True, encoding="utf-8", env=dict(os.environ),
+                                      timeout=120)
             finally:
                 os.environ.pop("CENK_BASE_LOCK_WAIT", None)
         self.assertEqual((held.returncode, held.stdout), (1, ""))
@@ -503,12 +520,16 @@ class Lists(Base):
             write(os.path.join(bad, name), data)
         else:
             write_bytes(os.path.join(bad, name), body)
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with self.assertRaises(P.ProfileError) as e:
-                P.main(["get", "consent", "optional"], key_dirs=[bad])
-        self.assertEqual((e.exception.code, out.getvalue()), (1, ""), data)
-        self.assertIn(os.path.join(bad, name), str(e.exception))
+        before = raw(self.path) if os.path.exists(self.path) else None
+        for argv in (["get", "consent", "optional"], ["list"], ["set", "settings.consent.optional", "yes", "--yes"]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                with self.assertRaises(P.ProfileError) as e:
+                    P.main(argv, key_dirs=[bad])
+            self.assertEqual((e.exception.code, out.getvalue()), (1, ""), (argv, data))
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertIn(os.path.join(bad, name), str(e.exception))
+        self.assertEqual(raw(self.path) if os.path.exists(self.path) else None, before)  # the set wrote nothing
         return str(e.exception)
 
     def with_key(self, **changes):
@@ -620,6 +641,21 @@ class Full(Base):
                                             "consent": {"required_to_apply": False, "optional": False}})
         self.assertEqual(len(data["history"]), 4)  # drafts by name, then facts, required_to_apply and optional
 
+    def test_a_value_the_key_does_not_take(self):
+        """0.3.3: full lists it and replaces it after the yes; before, full stopped with exit 1."""
+        self.profile({"settings": {"consent": {"required_to_apply": "maybe"}}})
+        code, out, _ = self.run_main("full")
+        self.assertEqual(code, 1)
+        self.assertIn('  consent.required_to_apply: holds "maybe" (common), which the key does not take -> true. '
+                      "Claude may tick a consent that a form requires to send the application: its privacy notice, "
+                      "the use of the data for this application.", out.splitlines())
+        code, out, _ = self.run_main("full", "--yes")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-1].split(" in ")[0], "set 3 permissions")
+        data = read(self.path)
+        self.assertIs(data["settings"]["consent"]["required_to_apply"], True)
+        self.assertEqual([(h["old"], h["new"]) for h in data["history"]], [("maybe", True)])
+
     def test_a_later_permission_stays_off(self):
         self.assertEqual(self.run_main("full", "--yes")[0], 0)
         send = {"type": "bool", "default": False, "permission": "full", "meaning": "Acme may send.",
@@ -715,7 +751,7 @@ class CommandLine(Base):
 
     def cli(self, *args):
         r = subprocess.run([sys.executable, "-I", "-B", LIB, *args], capture_output=True, text=True, encoding="utf-8",
-                           env=dict(os.environ))
+                           env=dict(os.environ), timeout=120)
         return r.returncode, r.stdout.strip(), r.stderr.strip()
 
     def test_options_and_help(self):
@@ -735,16 +771,26 @@ class CommandLine(Base):
         code, out, err = self.cli("list", "consent")
         self.assertEqual((code, len(out.splitlines())), (0, 5))
 
+    def test_missing_keys_folder(self):
+        self.profile({})
+        missing = os.path.join(self.tmp, "nowhere", "setting-keys")
+        for args in (("--keys", missing, "get", "consent", "optional"), ("--keys", missing, "list")):
+            code, out, err = self.cli(*args)
+            self.assertEqual((code, out), (1, ""), args)
+            self.assertIn(missing, err)
+            self.assertNotIn("Traceback", err)
+
     def test_two_writers_of_a_folder(self):
         self.profile({})
         script = ("import subprocess, sys\n"
                   "lib, work, name = sys.argv[1:4]\n"
                   "print(sum(subprocess.run([sys.executable, '-I', '-B', lib, '--folder', work, 'set',\n"
-                  "    'settings.other.' + name + str(i), '1', '--here', '--yes'], capture_output=True).returncode != 0\n"
+                  "    'settings.other.' + name + str(i), '1', '--here', '--yes'], capture_output=True,\n"
+                  "    timeout=60).returncode != 0\n"
                   "    for i in range(8)))\n")
         sessions = [subprocess.Popen([sys.executable, "-I", "-B", "-c", script, LIB, self.work, name],
                                      stdout=subprocess.PIPE, text=True, env=dict(os.environ)) for name in "ab"]
-        self.assertEqual([session.communicate()[0].strip() for session in sessions], ["0", "0"])
+        self.assertEqual([session.communicate(timeout=300)[0].strip() for session in sessions], ["0", "0"])
         self.assertEqual(sorted(read(self.here)["settings"]["other"]), sorted(f"{n}{i}" for n in "ab" for i in range(8)))
         self.assertEqual(sorted(os.listdir(self.work)), ["cenk-settings.json", "cenk-settings.json.lock"])
 

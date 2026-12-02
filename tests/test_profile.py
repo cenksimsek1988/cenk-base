@@ -8,7 +8,9 @@ Clears CENK_HOME, CENK_PROFILE and the workbench's profile_path first, so the pe
 Function tests pass made-up drive folders and Claude config folder; command-line tests set CENK_HOME, so the lookup
 looks nowhere else.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -64,7 +66,7 @@ class Base(unittest.TestCase):
 
     def run_cli(self, *args, stdin="", **more):
         r = subprocess.run([sys.executable, "-I", LIB, *args], input=stdin, capture_output=True, text=True,
-                           encoding="utf-8", env=self.cli_env(**more))
+                           encoding="utf-8", env=self.cli_env(**more), timeout=120)
         return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
@@ -289,7 +291,7 @@ lib, name, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3])
 bad = 0
 for i in range(rounds):
     bad += subprocess.run([sys.executable, "-I", lib, "set", "private." + name + str(i), "1"],
-                          capture_output=True).returncode != 0
+                          capture_output=True, timeout=60).returncode != 0
 print(bad)
 """
 # A session that takes the profile's lock, says so and keeps it until it is killed.
@@ -345,7 +347,7 @@ class Writers(Base):
         rounds = 15  # before 0.2.6 about half of the keys were lost
         sessions = [subprocess.Popen([sys.executable, "-I", "-c", MANY_SETS, LIB, name, str(rounds)],
                                      stdout=subprocess.PIPE, text=True, env=self.cli_env()) for name in "ab"]
-        refused = [int(session.communicate()[0].strip() or -1) for session in sessions]
+        refused = [int(session.communicate(timeout=300)[0].strip() or -1) for session in sessions]
         self.assertEqual(refused, [0, 0])
         data = read(self.path)
         self.assertEqual(sorted(data["private"]), sorted(f"{name}{i}" for name in "ab" for i in range(rounds)))
@@ -361,7 +363,7 @@ class Writers(Base):
             sessions = [subprocess.Popen([sys.executable, "-I", LIB, "set", "person.phone", json.dumps(v), *old],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.cli_env())
                         for v in values]
-            codes = [session.wait() for session in sessions]
+            codes = [session.wait(timeout=120) for session in sessions]
             self.assertEqual(sorted(codes), [0, 3], f"round {i}")  # one wrote, the other was told the value moved
             current = read(self.path)["person"]["phone"]
             self.assertEqual(current, values[codes.index(0)])
@@ -389,7 +391,7 @@ class Writers(Base):
             self.assertEqual(self.run_cli("set", "person.phone", '"+1 555 0100"', CENK_BASE_LOCK_WAIT="0.3")[0], 1)
         finally:
             holder.kill()
-            holder.wait()
+            holder.wait(timeout=30)
             holder.stdout.close()
         self.assertEqual(self.run_cli("set", "person.phone", '"+1 555 0100"')[0], 0)
         self.assertEqual(read(self.path)["person"]["phone"], "+1 555 0100")
@@ -408,8 +410,14 @@ class Writers(Base):
     def test_no_lock_file_possible(self):
         os.makedirs(self.path + ".lock")  # a folder where the lock file would be: no lock can be taken
         os.environ["CENK_HOME"] = self.home
-        self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))  # written as before 0.2.6
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))  # written, without a lock
         self.assertEqual(read(self.path)["person"]["phone"], "+1 555 0100")
+        lines = err.getvalue().splitlines()  # 0.3.3: one line names the lock file and the reason
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"No lock on {self.path}.lock ("), lines[0])
+        self.assertIn("going on without it", lines[0])
 
     def test_nothing_locked_without_a_profile_to_write(self):
         old = os.path.join(self.claude, "claude", "profile.json")
@@ -456,11 +464,12 @@ class Writers(Base):
         os.environ["CENK_HOME"] = self.home
         left = os.path.join(self.home, ".profile.json.4242.1700000000000.tmp")
         write(left, {})
-        P.set_value("person.phone", "+1 555 0100")
-        self.assertTrue(os.path.exists(left))
-        long_ago = os.path.getmtime(left) - 2 * P.TEMP_AGE
-        os.utime(left, (long_ago, long_ago))
-        P.set_value("person.phone", "+1 555 0101", old="+1 555 0100")
+        with contextlib.redirect_stderr(io.StringIO()):  # "No lock on ...": test_no_lock_file_possible checks it
+            P.set_value("person.phone", "+1 555 0100")
+            self.assertTrue(os.path.exists(left))
+            long_ago = os.path.getmtime(left) - 2 * P.TEMP_AGE
+            os.utime(left, (long_ago, long_ago))
+            P.set_value("person.phone", "+1 555 0101", old="+1 555 0100")
         self.assertFalse(os.path.exists(left))
 
     def test_writer_killed_before_the_replace(self):
@@ -475,7 +484,7 @@ class Writers(Base):
             self.assertEqual(len(self.left_over()), 1)
         finally:
             writer.kill()
-            writer.wait()
+            writer.wait(timeout=30)
         with open(self.path, "rb") as f:
             self.assertEqual(f.read(), before)  # the profile is whole
         os.environ["CENK_HOME"] = self.home

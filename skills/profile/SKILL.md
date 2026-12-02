@@ -5,7 +5,7 @@ description: "Read or change the person's shared cenk profile (own facts and set
 
 # The shared profile
 
-One JSON file, `profile.json`, in the cenk folder (default `<My Drive>/cenk/`, or the folder `CENK_HOME` names) holds the person's own facts (`person`, `private`, `contacts`, `employment`, `accounts`) and their settings (`settings.<plugin>`, `settings.common`). Each plugin's working data stays in its own place, never here.
+One JSON file, `profile.json`, in the cenk folder (default `<My Drive>/cenk/`, or the folder `CENK_HOME` names) holds the person's own facts (`person`, `private`, `contacts`, `employment`, `accounts`) and their settings (`settings.<topic>`, `settings.common`). Each plugin's working data stays in its own place, never here.
 
 Run every command as `python -I "${CLAUDE_PLUGIN_ROOT}/lib/profile.py" <command>` (`python3` where `python` is missing or opens the Store). In another plugin's script the same file is `"$CENK_BASE/lib/profile.py"`.
 

@@ -19,8 +19,10 @@ python -I profile.py [--keys <folder>]... [--folder <dir>] <command>      (pytho
   path                               the profile in use, or nothing
   get <topic> <key>                  a listed setting's value: true or false, a word, words joined by ", ", a line of
                                      text, none for no value. Unset: the listed default. Example: get contact
-                                     preferred_channel. A topic or key no list names: exit 2, naming the nearest; a
-                                     held value the key does not take: exit 1. get settings.<topic>.<key> is the same
+                                     preferred_channel. A key its topic's list does not name: exit 2, naming the
+                                     nearest; a held value the key does not take: exit 1. A topic no list names is
+                                     answered as before 0.3.0, with a line on stderr. For a listed topic, get
+                                     settings.<topic>.<key> is the same
   get <key>                          one value: a string as it is, anything else as JSON; [n] picks a list item.
                                      Example: get person.languages[0].level
   list [<topic>] [--json] [--permissions]
@@ -423,14 +425,22 @@ def os_unlock(fd):
         pass
 
 
+def no_lock(path, error):
+    """None, after one line on stderr: where no lock can be taken, the write goes on without it, as before 0.2.6, and
+    says so, naming the lock file and the reason. Google Drive for desktop takes the lock."""
+    print(f"No lock on {path}.lock ({error.strerror or error}): going on without it; a session writing at the same "
+          "time may lose a change.", file=sys.stderr)
+    return None
+
+
 def take_lock(path):
-    """The open fd of <path>.lock, locked; None when the folder or the disk takes no lock: the write then goes on as
-    before 0.2.6, and says itself what is wrong with a folder it cannot write. A lock another session still holds
-    after lock_wait() seconds: ProfileError, code 1."""
+    """The open fd of <path>.lock, locked; None when the folder or the disk takes no lock (see no_lock): the write then
+    goes on without it, and says itself what is wrong with a folder it cannot write. A lock another session still
+    holds after lock_wait() seconds: ProfileError, code 1."""
     try:
         fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR)
-    except OSError:
-        return None
+    except OSError as e:
+        return no_lock(path, e)
     end = time.monotonic() + lock_wait()
     while True:
         try:
@@ -439,7 +449,7 @@ def take_lock(path):
         except OSError as e:
             if e.errno not in REFUSED:  # a disk that takes no file lock
                 os_unlock(fd)
-                return None
+                return no_lock(path, e)
         if time.monotonic() >= end:
             os_unlock(fd)
             raise ProfileError(f"{path} is being written by another session: nothing was written. Run the command "
@@ -511,7 +521,7 @@ def sweep(path):
     copy older than TEMP_AGE seconds goes. One that cannot be removed now (a sync client holds it open) stays for the
     next write. No other file is touched. Returns how many were removed."""
     folder, name = os.path.split(path)
-    left_over = re.compile(r"^\." + re.escape(name) + r"\.\d+\.\d+\.tmp$")
+    left_over = re.compile(r"^\." + re.escape(name) + r"\.\d+\.\d+\.tmp$", re.ASCII)  # the digits write_atomic writes
     held = HELD.get(os.path.normcase(os.path.abspath(path)), [0, None])[1] is not None
     removed = 0
     try:
@@ -640,7 +650,8 @@ def set_many(changes, yes=False, file=None, layer=None, **where):
     """Several settings in one write, each compare-and-set: changes [(key, old, new)], keys under settings, old the
     value read before (ABSENT: none). Every key is checked before anything is written: one that holds another value
     than its old is ProfileError code 3 and nothing is written; without yes, code 1. A replaced value goes into
-    history, one line per key. file and layer: as for set_value. Returns (path, how many changed)."""
+    history, one line per key. file and layer: as for set_value. Returns (path, how many changed). The values are not
+    checked here, as in set_value: main checks each against its key list (full takes them from it)."""
     if not yes:
         raise ProfileError(f"{len(changes)} settings{' for ' + layer if layer else ''}: nothing was written. Ask the "
                            "person first, showing each key with its old and new value; after their yes, run again "
@@ -901,7 +912,8 @@ def key_lists(key_dirs=()):
             topic, keys = data.get("topic"), data.get("keys")
             if (topic != name[:-len(".json")] or not NAME.match(topic) or topic in FORBIDDEN
                     or topic in (COMMON, "history")):
-                raise broken_list(file, f'its topic is {shown(topic)}; it must be its file name, and not "{COMMON}"')
+                raise broken_list(file, f"its topic is {shown(topic)}; it must be its file name, of letters, digits, - "
+                                        f'and _ only, and not "{COMMON}" or "history"')
             unknown = sorted(set(data) - LIST_FIELDS)
             if unknown:
                 raise broken_list(file, f'the unknown field "{unknown[0]}"; known: {", ".join(sorted(LIST_FIELDS))}')
@@ -1183,8 +1195,12 @@ def full_plan(profile, lists, folder, file, off):
             if not spec["permission"]:
                 continue
             name = f"settings.{topic}.{key}"
-            value, source, _ = in_force(spec, topic, key, found, profile)
-            now = f"{topic}.{key}: {setting_text(value)} ({source})"
+            try:
+                value, source, _ = in_force(spec, topic, key, found, profile)
+                now = f"{topic}.{key}: {setting_text(value)} ({source})"
+            except NotTaken:  # shown on its line and replaced after the yes, never a stop
+                source, raw = held_values(found, topic, key)[0]
+                now = f"{topic}.{key}: holds {shown(raw)} ({source}), which the key does not take"
             if spec["permission"] == "by-name" and not off:
                 lines.append(f"{now}, stays: set by its own name only. {spec['meaning']}")
                 continue
@@ -1273,7 +1289,8 @@ def write_checks(parts, lists):
 
 def held_now(parts, file):
     """The value the file to write holds at the key now, or ABSENT; ABSENT too when it cannot be read (the write
-    itself then says so)."""
+    itself then says so). A file another session is replacing is waited for (read_settled); a wait past the lock's
+    time ends in its ProfileError, code 1."""
     try:
         data = read_settled(file) if file else load()["data"]
     except (OSError, ValueError):
@@ -1385,8 +1402,8 @@ def main(argv, key_dirs=(), folder=None):
             print("nothing to change")
         else:
             path, count = set_many(changes, yes, file=file, layer=layer)
-            print(f"set {count} permissions in {path}; each one goes back with set <key> <its off value> --old "
-                  "<its value now> --yes, all with full --off --yes")
+            print(f"set {count} permission{'' if count == 1 else 's'} in {path}; each one goes back with set <key> "
+                  "<its off value> --old <its value now> --yes, all with full --off --yes")
     elif command == "list" and len(rest) <= 1:
         profile = load()
         report = settings_report(profile, key_dirs, folder, rest[0] if rest else None)
@@ -1404,6 +1421,9 @@ def main(argv, key_dirs=(), folder=None):
         old_text = rest[3] if len(rest) == 4 else None
         parts = writable_key(key)
         file, layer = write_layer(parts, folder, here, common)
+        if file and len(parts) > 1 and parts[1] == COMMON:  # erase --here still takes one written before 0.3.3 away
+            raise ProfileError(f"settings.{COMMON} is the profile's only: a folder's {FOLDER_FILE} has no common "
+                               "section, so nothing would read it there. Use --common. Nothing was written.", 2)
         entries, note = write_checks(parts, key_lists(key_dirs)) if is_setting(parts) else ([], None)
         current = held_now(parts, file) if entries else ABSENT
         if text == "-" and old_text == "-":  # both private: stdin holds {"old": ..., "new": ...}

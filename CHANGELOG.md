@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3 (2026-12-02)
+
+- `set settings.common.<key> --here` is refused (exit 2): a folder's `cenk-settings.json` has no common section, so nothing would read it there; `--common` writes it to the profile. `erase settings.common.<key> --here` still takes away one written before.
+- `full` lists a permission that holds a value its key does not take (`holds "maybe" (common), which the key does not take -> true`) and replaces it after the person's yes (a by-name one only with `--off`); before, one such value stopped `full` with exit 1.
+- Where no lock can be taken (a folder or disk that takes none; Google Drive for desktop takes it), a write goes on as before and says so in one line on stderr, naming the lock file and the reason.
+- Text: the usage says that a topic no key list names is answered as before; the skill names `settings.<topic>`; the README points to `contact.json` for a key list's shape; a key list's wrong topic name gets every rule in its error; "set 1 permission"; a left-over copy's name matches ASCII digits only.
+- Tests: a timeout on every child process; a broken key list checked under `get`, `list` and `set`; the lookup order checked with its answers written out; a missing `--keys` folder on the command line.
+
 ## 0.3.2 (2026-12-02)
 
 - On Google Drive for desktop a replace leaves a moment with no `profile.json` at all: while one session wrote, 3 of 53 reads and 3 of 30 parallel writes in another answered "No profile at ..., ask the person whether to create it" (0 of 45 on a local disk). A read or a write that finds no profile, or no folder's `cenk-settings.json`, while its lock file is there now waits for that lock and looks again; the lookup of the cenk folder does too. No lock file: no wait.
