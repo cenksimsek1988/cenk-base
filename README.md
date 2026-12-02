@@ -9,6 +9,7 @@ Everything the cenk plugins share lives in one folder, the **cenk folder**:
 | Inside the cenk folder | What |
 |---|---|
 | `profile.json` | your profile: your own facts (name, contact, languages, people you name as referees or your lawyer, your jobs, the accounts you use) and the settings you chose for the cenk plugins |
+| `profile.json.lock` | an empty file that stays: while one Claude session writes the profile, another waits, so no change is lost |
 | `developer.json` | developer settings, only if you develop plugins |
 | `<plugin>/` | one subfolder per cenk plugin that keeps its working data there |
 

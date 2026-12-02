@@ -2,7 +2,7 @@
 
 cenk-base is a script, a skill and a start-up hook that run on your computer. Its author receives no data from it: there are no servers, analytics or tracking. The plugin itself holds no personal data.
 
-- Stores: your profile, `profile.json` in the cenk folder you choose (default `My Drive/cenk/` in your own Google Drive, else `~/.claude/cenk/` on your computer). Each change keeps the replaced value in the file's `history`, until you erase it.
+- Stores: your profile, `profile.json` in the cenk folder you choose (default `My Drive/cenk/` in your own Google Drive, else `~/.claude/cenk/` on your computer). Each change keeps the replaced value in the file's `history`, until you erase it. Beside it stays an empty `profile.json.lock`, which keeps two sessions from writing at once.
 - Changes outside the profile: only after your yes, the `CENK_HOME` line in the `env` block of your Claude settings (`~/.claude/settings.json`), so every cenk plugin finds the folder.
 - The start-up hook writes only this plugin's own folder path into the session's environment.
 - The skill never asks for or stores ID numbers, passwords, card or bank numbers (the script itself does not check values).

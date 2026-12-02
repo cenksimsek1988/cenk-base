@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6 (2026-12-02)
+
+- Two sessions that write the profile at once no longer lose a change: `set`, `erase` and `create` hold the operating system's lock on `profile.json.lock` beside the profile from the read to the replace. Before, the later writer put back its older copy: 2 writers, 40 `set` each on different keys, every one exit 0, about 40 of 80 kept.
+- The empty `profile.json.lock` stays in the cenk folder; the system frees a killed writer's lock. A lock another session still holds after 10 s (`CENK_BASE_LOCK_WAIT`, seconds): exit 1, nothing written, "run the command again". A folder or disk that takes no lock: the write goes on as before.
+
 ## 0.2.5 (2026-11-23)
 
 - Coordinator rules: while the person drives the coordinator over Remote Control, starting a session is refused; offer a desktop card or a subagent (`references/coordinator.md` synced from workbench 0.34.5).

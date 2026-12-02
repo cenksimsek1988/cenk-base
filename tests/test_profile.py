@@ -1,5 +1,6 @@
 """Tests lib/profile.py on made-up data in a throwaway folder: lookup order, old places, get, set with compare-and-set,
-history, settings only with --yes, erase, create (and the copy of an old profile), pin. Not part of the plugin.
+history, settings only with --yes, erase, create (and the copy of an old profile), pin, two writers at once. Not part
+of the plugin.
 
     python -I tests/test_profile.py
 
@@ -53,6 +54,17 @@ class Base(unittest.TestCase):
         for name in ("CENK_HOME", "CENK_PROFILE", "CLAUDE_CONFIG_DIR"):
             os.environ.pop(name, None)
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def cli_env(self, **more):
+        """The command line's environment: CENK_HOME set, so nothing else on this computer is looked at."""
+        env = dict(os.environ, CENK_HOME=os.path.join(self.tmp, "home"), CLAUDE_CONFIG_DIR=self.claude, **more)
+        env.pop("CENK_PROFILE", None)
+        return env
+
+    def run_cli(self, *args, stdin="", **more):
+        r = subprocess.run([sys.executable, "-I", LIB, *args], input=stdin, capture_output=True, text=True,
+                           encoding="utf-8", env=self.cli_env(**more))
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
 class Lookup(Base):
@@ -235,13 +247,6 @@ class Pin(Base):
 class Command(Base):
     """The command line, with CENK_HOME set so nothing else on this computer is looked at."""
 
-    def run_cli(self, *args, stdin=""):
-        env = dict(os.environ, CENK_HOME=os.path.join(self.tmp, "home"), CLAUDE_CONFIG_DIR=self.claude)
-        env.pop("CENK_PROFILE", None)
-        r = subprocess.run([sys.executable, "-I", LIB, *args], input=stdin, capture_output=True, text=True,
-                           encoding="utf-8", env=env)
-        return r.returncode, r.stdout.strip(), r.stderr.strip()
-
     def test_flow(self):
         home = os.path.join(self.tmp, "home")
         self.assertEqual(self.run_cli("path"), (0, "", ""))
@@ -272,6 +277,140 @@ class Command(Base):
         self.assertEqual(read(os.path.join(self.claude, "settings.json"))["env"]["CENK_HOME"],
                          os.path.abspath(home).replace("\\", "/"))
         self.assertEqual(self.run_cli("bogus")[0], 2)
+
+
+# A session that sets <rounds> keys of its own, one command each; prints how many commands did not end 0.
+MANY_SETS = """
+import subprocess, sys
+lib, name, rounds = sys.argv[1], sys.argv[2], int(sys.argv[3])
+bad = 0
+for i in range(rounds):
+    bad += subprocess.run([sys.executable, "-I", lib, "set", "private." + name + str(i), "1"],
+                          capture_output=True).returncode != 0
+print(bad)
+"""
+# A session that takes the profile's lock, says so and keeps it until it is killed.
+HOLD_LOCK = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("cenk_profile", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with module.locked(sys.argv[2]):
+    print("held", flush=True)
+    time.sleep(120)
+"""
+
+
+class Writers(Base):
+    """Two sessions that write the profile at once (0.2.6): the lock on profile.json.lock beside it."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        self.path = os.path.join(self.home, "profile.json")
+        write(self.path, {"person": {"name": "Ada Lovelace"}})
+
+    def left_over(self):
+        return sorted(name for name in os.listdir(self.home) if name not in ("profile.json", "profile.json.lock"))
+
+    def test_different_keys_all_kept(self):
+        rounds = 15  # before 0.2.6 about half of the keys were lost
+        sessions = [subprocess.Popen([sys.executable, "-I", "-c", MANY_SETS, LIB, name, str(rounds)],
+                                     stdout=subprocess.PIPE, text=True, env=self.cli_env()) for name in "ab"]
+        refused = [int(session.communicate()[0].strip() or -1) for session in sessions]
+        self.assertEqual(refused, [0, 0])
+        data = read(self.path)
+        self.assertEqual(sorted(data["private"]), sorted(f"{name}{i}" for name in "ab" for i in range(rounds)))
+        self.assertEqual(data["person"]["name"], "Ada Lovelace")
+        self.assertEqual(self.left_over(), [])  # no temporary file stays
+        self.assertEqual(os.path.getsize(self.path + ".lock"), 0)  # the lock file stays, empty
+
+    def test_same_key_one_wins(self):
+        current, rounds = None, 8
+        for i in range(rounds):
+            old = [] if current is None else ["--old", json.dumps(current)]
+            values = [f"a{i}", f"b{i}"]
+            sessions = [subprocess.Popen([sys.executable, "-I", LIB, "set", "person.phone", json.dumps(v), *old],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.cli_env())
+                        for v in values]
+            codes = [session.wait() for session in sessions]
+            self.assertEqual(sorted(codes), [0, 3], f"round {i}")  # one wrote, the other was told the value moved
+            current = read(self.path)["person"]["phone"]
+            self.assertEqual(current, values[codes.index(0)])
+        self.assertEqual(len(read(self.path)["history"]), rounds - 1)  # every write but the first replaced a value
+
+    def test_held_lock_refuses_then_frees(self):
+        with open(self.path, "rb") as f:
+            before = f.read()
+        with P.locked(self.path):
+            for args in (("set", "person.phone", '"+1 555 0100"'), ("erase", "person.name")):
+                code, out, err = self.run_cli(*args, CENK_BASE_LOCK_WAIT="0.3")
+                self.assertEqual((code, out), (1, ""), args)
+                self.assertIn("is being written by another session: nothing was written", err)
+                self.assertNotIn("Traceback", err)
+            with open(self.path, "rb") as f:
+                self.assertEqual(f.read(), before)
+        self.assertEqual(self.run_cli("set", "person.phone", '"+1 555 0100"')[0], 0)
+        self.assertEqual(self.left_over(), [])
+
+    def test_killed_holder_frees_the_lock(self):
+        holder = subprocess.Popen([sys.executable, "-I", "-c", HOLD_LOCK, LIB, self.path], stdout=subprocess.PIPE,
+                                  text=True, env=self.cli_env())
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            self.assertEqual(self.run_cli("set", "person.phone", '"+1 555 0100"', CENK_BASE_LOCK_WAIT="0.3")[0], 1)
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        self.assertEqual(self.run_cli("set", "person.phone", '"+1 555 0100"')[0], 0)
+        self.assertEqual(read(self.path)["person"]["phone"], "+1 555 0100")
+
+    def test_same_process_takes_it_again(self):
+        os.environ["CENK_HOME"] = self.home
+        os.environ["CENK_BASE_LOCK_WAIT"] = "0.3"
+        try:
+            with P.locked(self.path):
+                self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))
+                self.assertEqual(P.erase("person.phone"), (self.path, True))
+            self.assertEqual(P.HELD, {})
+        finally:
+            os.environ.pop("CENK_BASE_LOCK_WAIT", None)
+
+    def test_no_lock_file_possible(self):
+        os.makedirs(self.path + ".lock")  # a folder where the lock file would be: no lock can be taken
+        os.environ["CENK_HOME"] = self.home
+        self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))  # written as before 0.2.6
+        self.assertEqual(read(self.path)["person"]["phone"], "+1 555 0100")
+
+    def test_nothing_locked_without_a_profile_to_write(self):
+        old = os.path.join(self.claude, "claude", "profile.json")
+        write(old, {"person": {"name": "Ada Lovelace"}})
+        with self.assertRaises(P.ProfileError):  # an old place is read, never written
+            P.set_value("person.phone", "+1 555 0100", **self.where)
+        self.assertEqual(os.listdir(os.path.dirname(old)), ["profile.json"])
+        os.remove(old)
+        with self.assertRaises(P.ProfileError):  # no profile at all
+            P.erase("person.phone", **self.where)
+        self.assertFalse(os.path.exists(os.path.join(self.drive, "cenk")))
+
+    def test_create_takes_the_lock(self):
+        os.remove(self.path)
+        with P.locked(self.path):
+            code, out, err = self.run_cli("create", CENK_BASE_LOCK_WAIT="0.3")
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("another session", err)
+            self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(self.run_cli("create")[0], 0)
+        self.assertEqual(read(self.path), {})
+
+    def test_lock_wait(self):
+        try:
+            for given, want in (("0.3", 0.3), ("abc", 10.0), ("0", 10.0), ("-1", 10.0), ("nan", 10.0), ("", 10.0)):
+                os.environ["CENK_BASE_LOCK_WAIT"] = given
+                self.assertEqual(P.lock_wait(), want, given)
+        finally:
+            os.environ.pop("CENK_BASE_LOCK_WAIT", None)
 
 
 if __name__ == "__main__":

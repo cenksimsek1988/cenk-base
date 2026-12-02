@@ -33,9 +33,9 @@ python -I profile.py <command>          (python3 where python is not there)
   pin <folder> [--yes]               sets CENK_HOME to the folder in the env block of <Claude config folder>/
                                      settings.json, keeping everything else there; only with --yes, after the person's
                                      yes, because it changes their Claude settings. Claude Code reads it at its next start
-Exit: 0 done (or nothing to change), 1 refused (no profile, unreadable, a key not found, a setting without --yes),
-2 bad arguments, 3 the file holds another value than --old says: nothing was written; show the person both values and
-ask which is right.
+Exit: 0 done (or nothing to change), 1 refused (no profile, unreadable, a key not found, a setting without --yes,
+another session writing), 2 bad arguments, 3 the file holds another value than --old says: nothing was written; show
+the person both values and ask which is right.
 
 A key under settings decides what sessions may do: set and erase change one only with --yes, given after the person's
 yes for that key and value in the chat. Without it they write nothing, exit 1 and print the key, the old and the new
@@ -45,13 +45,20 @@ Keys are dotted parts of letters, digits, - and _ (contacts.referee-sam.email). 
 before writing, keep each replaced value in history as {date, field, old, new}, and replace the file through a
 temporary file in the same folder, so a reader never sees half a file.
 
+One writer at a time: set, erase and create hold the operating system's lock on profile.json.lock beside the profile
+from the read to the replace, so two sessions never write over each other's change. The empty lock file stays; the
+system frees a killed writer's lock. A lock another session still holds after 10 s (CENK_BASE_LOCK_WAIT, seconds):
+exit 1, nothing written; run the command again.
+
 From another plugin's script (the SessionStart hook of cenk-base sets CENK_BASE to its folder; the stdlib has a module
 named profile, so load this one by its path):
   spec = importlib.util.spec_from_file_location("cenk_profile", os.path.join(os.environ["CENK_BASE"], "lib", "profile.py"))
   cenk_profile = importlib.util.module_from_spec(spec); spec.loader.exec_module(cenk_profile)
 Standard library only.
 """
+import contextlib
 import datetime
+import errno
 import json
 import os
 import re
@@ -61,6 +68,7 @@ import time
 
 HOME_ENV = "CENK_HOME"
 OLD_ENV = "CENK_PROFILE"
+LOCK_ENV = "CENK_BASE_LOCK_WAIT"
 FOLDER = "cenk"
 PROFILE = "profile.json"
 DEVELOPER = "developer.json"
@@ -69,6 +77,11 @@ PART = re.compile(r"^([A-Za-z0-9_-]+)((?:\[\d+\])*)$")
 FORBIDDEN = {"__proto__", "constructor", "prototype"}
 ABSENT = object()  # no value at a key
 BOM = chr(0xFEFF)  # a byte-order mark some editors put before JSON
+# Windows locks a byte, and a locked byte cannot be read: the byte locked is far past the empty lock file's end, so a
+# copy, a backup or the sync client reads the lock file while it is held.
+LOCK_AT = 1 << 30
+REFUSED = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}  # another process holds the lock
+HELD = {}  # a profile's path, case folded: [how many times this process holds its lock, the open fd; None: no lock]
 
 
 class ProfileError(Exception):
@@ -288,6 +301,100 @@ def write_atomic(path, data):
         raise ProfileError(f"{path} could not be written ({e}); it is unchanged.", 1)
 
 
+def lock_wait():
+    """Seconds a writer waits for another's write: CENK_BASE_LOCK_WAIT, a number over 0 (a test's shorter wait), else
+    10. A write holds the lock for milliseconds."""
+    try:
+        given = float(os.environ.get(LOCK_ENV) or 10)
+    except ValueError:
+        return 10.0
+    return given if 0 < given < 86400 else 10.0
+
+
+def os_lock(fd):
+    """The operating system's lock on the open lock file, without waiting: OSError when it is refused."""
+    if os.name == "nt":
+        import msvcrt
+        os.lseek(fd, LOCK_AT, 0)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def os_unlock(fd):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, LOCK_AT, 0)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass  # the close below frees it
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def take_lock(path):
+    """The open fd of <path>.lock, locked; None when the folder or the disk takes no lock: the write then goes on as
+    before 0.2.6, and says itself what is wrong with a folder it cannot write. A lock another session still holds
+    after lock_wait() seconds: ProfileError, code 1."""
+    try:
+        fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR)
+    except OSError:
+        return None
+    end = time.monotonic() + lock_wait()
+    while True:
+        try:
+            os_lock(fd)
+            return fd
+        except OSError as e:
+            if e.errno not in REFUSED:  # a disk that takes no file lock
+                os_unlock(fd)
+                return None
+        if time.monotonic() >= end:
+            os_unlock(fd)
+            raise ProfileError(f"{path} is being written by another session: nothing was written. Run the command "
+                               "again.", 1)
+        time.sleep(0.05)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """One writer of the profile at a time, from its read to its replace, so the later of two writers never puts back
+    an older copy (before 0.2.6: 2 writers, 40 sets each on different keys, about 40 of 80 kept). The lock is the
+    operating system's on <path>.lock beside the profile, an empty file that stays: removing it would let a writer
+    waiting on the old file and one that made a new file both hold "the" lock. The system frees it when its holder
+    ends, killed or not. The same process may take it again inside. path None: nothing to lock."""
+    if path is None:
+        yield
+        return
+    key = os.path.normcase(os.path.abspath(path))
+    if key in HELD:
+        HELD[key][0] += 1
+    else:
+        HELD[key] = [1, take_lock(path)]
+    try:
+        yield
+    finally:
+        HELD[key][0] -= 1
+        if not HELD[key][0]:
+            fd = HELD.pop(key)[1]
+            if fd is not None:
+                os_unlock(fd)
+
+
+def write_target(**where):
+    """The profile a write locks, or None: none there, or one at an old place, which the read then refuses."""
+    found = locate(**where)
+    path = found["path"]
+    return path if path and not found["old"] and os.path.exists(path) else None
+
+
 def get(key, **where):
     """The value at a key, or ABSENT. Raises ProfileError without a readable profile."""
     parts = parse_key(key, True)
@@ -307,29 +414,30 @@ def set_value(key, value, old=ABSENT, yes=False, **where):
     value goes into history. Returns (path, changed); raises ProfileError with code 3 when the file holds another, and
     with code 1 for a change under settings without yes (the person's yes in the chat)."""
     parts = writable_key(key)
-    path, data = read_for_write(**where)
-    parent = data
-    for i, part in enumerate(parts[:-1]):
-        if part not in parent:
-            parent[part] = {}
-        elif not isinstance(parent[part], dict):
-            raise ProfileError(f"{'.'.join(parts[:i + 1])} is not an object: nothing was written.", 1)
-        parent = parent[part]
-    last = parts[-1]
-    current = parent.get(last, ABSENT)
-    if same(current, value):
-        return path, False
-    if not same(current, old):
-        raise ProfileError(f"{key} holds {shown(current)}, not {shown(old)}: nothing was written. Show the person both "
-                           "values and ask which is right.", 3)
-    if is_setting(parts) and not yes:
-        raise ask_first(key, current, value)
-    parent[last] = value
-    if current is not ABSENT:
-        data.setdefault("history", []).append(
-            {"date": datetime.date.today().isoformat(), "field": key, "old": current, "new": value})
-    write_atomic(path, data)
-    return path, True
+    with locked(write_target(**where)):
+        path, data = read_for_write(**where)
+        parent = data
+        for i, part in enumerate(parts[:-1]):
+            if part not in parent:
+                parent[part] = {}
+            elif not isinstance(parent[part], dict):
+                raise ProfileError(f"{'.'.join(parts[:i + 1])} is not an object: nothing was written.", 1)
+            parent = parent[part]
+        last = parts[-1]
+        current = parent.get(last, ABSENT)
+        if same(current, value):
+            return path, False
+        if not same(current, old):
+            raise ProfileError(f"{key} holds {shown(current)}, not {shown(old)}: nothing was written. Show the "
+                               "person both values and ask which is right.", 3)
+        if is_setting(parts) and not yes:
+            raise ask_first(key, current, value)
+        parent[last] = value
+        if current is not ABSENT:
+            data.setdefault("history", []).append(
+                {"date": datetime.date.today().isoformat(), "field": key, "old": current, "new": value})
+        write_atomic(path, data)
+        return path, True
 
 
 def get_in(obj, parts):
@@ -359,30 +467,31 @@ def erase(key, yes=False, **where):
     inside entries recorded on a parent key (dropped when nothing else changed). Returns (path, changed). A key under
     settings is erased only with yes (the person's yes in the chat); without it, ProfileError with code 1."""
     parts = writable_key(key)
-    path, data = read_for_write(**where)
-    current = get_in(data, parts)
-    changed = remove_at(data, parts)
-    if "history" in data:
-        kept = []
-        for entry in data["history"]:
-            field = entry.get("field") if isinstance(entry, dict) and isinstance(entry.get("field"), str) else ""
-            if field == key or field.startswith(key + "."):
-                changed = True
-                continue
-            if field and key.startswith(field + "."):
-                rest = key[len(field) + 1:].split(".")
-                scrubbed = any([remove_at(entry, [side, *rest]) for side in ("old", "new")])
-                if scrubbed:
+    with locked(write_target(**where)):
+        path, data = read_for_write(**where)
+        current = get_in(data, parts)
+        changed = remove_at(data, parts)
+        if "history" in data:
+            kept = []
+            for entry in data["history"]:
+                field = entry.get("field") if isinstance(entry, dict) and isinstance(entry.get("field"), str) else ""
+                if field == key or field.startswith(key + "."):
                     changed = True
-                    if same(entry.get("old", ABSENT), entry.get("new", ABSENT)):
-                        continue
-            kept.append(entry)
-        data["history"] = kept
-    if changed and is_setting(parts) and not yes:
-        raise ask_first(key, current, ABSENT)
-    if changed:
-        write_atomic(path, data)
-    return path, changed
+                    continue
+                if field and key.startswith(field + "."):
+                    rest = key[len(field) + 1:].split(".")
+                    scrubbed = any([remove_at(entry, [side, *rest]) for side in ("old", "new")])
+                    if scrubbed:
+                        changed = True
+                        if same(entry.get("old", ABSENT), entry.get("new", ABSENT)):
+                            continue
+                kept.append(entry)
+            data["history"] = kept
+        if changed and is_setting(parts) and not yes:
+            raise ask_first(key, current, ABSENT)
+        if changed:
+            write_atomic(path, data)
+        return path, changed
 
 
 def cloud_note(path):
@@ -441,7 +550,10 @@ def create(folder=None, **where):
         raise ProfileError(f"{HOME_ENV} names {named}, not {folder}: nothing was created. Ask the person which is "
                            f"right; pin changes {HOME_ENV}.", 1)
     os.makedirs(folder, exist_ok=True)
-    write_atomic(path, profile["data"] if profile["old"] else {})
+    with locked(path):
+        if os.path.exists(path):  # another session created it since the check above
+            raise ProfileError(f"{path} exists already: nothing was created.", 1)
+        write_atomic(path, profile["data"] if profile["old"] else {})
     found = locate(**where)
     return path, (profile["path"] if profile["old"] else None), bool(found["path"]) and same_file(found["path"], path)
 
