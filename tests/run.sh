@@ -16,5 +16,6 @@ for p in python3 python py; do
 done
 [ -n "$PY" ] || { echo 'no Python 3.8 or later' >&2; exit 1; }
 
-"$PY" -I "$T/test_profile.py"
+"$PY" -I -B "$T/test_profile.py"
+"$PY" -I -B "$T/test_settings.py"
 sh "$T/test-hook.sh"

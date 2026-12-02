@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-02)
+
+- Settings are listed keys: one key list per topic, `setting-keys/<topic>.json`, with each key's type (`bool`, `choice`, `choices`, `text`), allowed words, default, profile fact, meaning and readers. cenk-base lists `contact` (`email`, `phone`, `teams`, `whatsapp`, `linkedin`, `preferred_channel`, `allowed_channels`) and `consent` (`required_to_apply`, `optional`). A plugin lists its own topics in its own folder and names it with `--keys` (`key_dirs` from Python); cenk-base names no plugin.
+- `get <topic> <key>` prints the value or the listed default, never an empty line: a topic or key no list names is exit 2 with the nearest ones; a held value the key does not take, or a broken key list, is exit 1. A bool prints `true` or `false`, an empty list `none`. `get settings.<topic>.<key>` answers the same.
+- `list [<topic>] [--json]`: every key with its value, where it comes from and what it overrides, then NOTE and PROBLEM lines (a key set that no list names, a value not allowed); exit 1 with a PROBLEM.
+- `set` checks a listed setting against its key list and takes plain words (`yes`, `no`, `teams`, `email,phone`, `none`); a value not allowed is exit 2 with nothing written. A stored `"yes"` or `"no"` from before still reads, and setting the same value again changes nothing.
+- Two layers: a plugin names its own main folder (`--folder`, `folder=`), whose `cenk-settings.json` wins over the profile there. Order: that file, the profile's `settings.<topic>`, `settings.common` (kept), the key's profile fact, the default. With a folder named, a setting's `set` and `erase` take `--here` or `--common`; the question to the person names it.
+- `--help` prints the usage and exits 0.
+- From Python: `read_setting`, `settings_report`, `main(argv, key_dirs, folder)`. A topic with no key list (a plugin that ships none yet) is read and written as before, with a line on stderr.
+
 ## 0.2.7 (2026-12-02)
 
 - A writer that was killed between its temporary copy and the replace left `.profile.json.<pid>.<ms>.tmp` in the cenk folder: a full copy of the profile that nothing removed, not even `erase`. The next `set`, `erase` or `create` now removes it, under the profile's lock; where no lock can be taken, only a copy older than 60 s. `erase` does so also when the key is no longer in the profile. No other file is touched.

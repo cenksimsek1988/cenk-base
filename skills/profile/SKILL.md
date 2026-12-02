@@ -13,8 +13,9 @@ Run every command as `python -I "${CLAUDE_PLUGIN_ROOT}/lib/profile.py" <command>
 |---|---|
 | `path` / `home` | the profile in use / the cenk folder |
 | `get <key>` | one value; `[n]` picks a list item: `get person.languages[0].level` |
-| `get <plugin> <key>` | a setting, `settings.<plugin>` then `settings.common` |
-| `set <key> <json\|-> [--old <json>] [--yes]` | compare-and-set; `-` reads the value from stdin (use it for a private value) |
+| `get <topic> <key>` | a setting's value, or its default: `get contact preferred_channel`. Exit 2: no such key (it names the nearest) |
+| `list [<topic>]` | every setting: value, where it comes from, what it takes, its meaning; PROBLEM lines (exit 1) |
+| `set <key> <value\|-> [--old <value>] [--yes]` | compare-and-set; `-` reads the value from stdin (use it for a private value). A setting takes plain words: `set settings.consent.required_to_apply yes --yes` |
 | `erase <key> [--yes]` | the value and its history |
 | `create [<folder>]` | a new profile, or a copy of an old one |
 | `pin <folder> [--yes]` | sets `CENK_HOME` in the person's Claude settings |
@@ -23,6 +24,7 @@ Run every command as `python -I "${CLAUDE_PLUGIN_ROOT}/lib/profile.py" <command>
 
 - Exit 3 means the file holds another value than `--old`: nothing was written. Show the person both values and ask which is right.
 - `--yes` only after the person's yes in the chat for that exact change: every key under `settings`, and `pin` (it changes their Claude settings; Claude must restart).
+- A setting is read with `get <topic> <key>`, never from the file: the answer is its value or its listed default. A plugin's own command adds its own topics and its folder; there a change says where it applies: `--here` (that folder only) or `--common` (every cenk plugin), asked with the key and value.
 - A value the person gave goes in at once, with `--old` set to what you read before; never a guess. A private value never goes on the command line: `set <key> - --old -` with `{"old": ..., "new": ...}` on stdin.
 - Never store ID numbers, passwords, card or bank numbers, or anything about other people they did not give.
 - No profile: ask where to create it, suggesting the folder the error names; run `create` after their answer, then ask before `pin` when the output says nothing finds it yet.

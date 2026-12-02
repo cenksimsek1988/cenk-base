@@ -23,6 +23,17 @@ No profile yet: Claude asks where to create it, suggesting `My Drive/cenk/`, and
 
 Moving from an older version: a profile at `My Drive/claude/profile.json`, `~/.claude/claude/profile.json` or the file `CENK_PROFILE` names is still read, and Claude offers to copy it to the cenk folder. The old file stays until you say to delete it.
 
+## Settings
+
+A setting is one key of a topic: `settings.<topic>.<key>` in your profile. Each topic comes with a key list that says what every key means, what it takes and its default, so Claude reads a setting with one command and gets its value or a clear error, never a guess. Ask "list my settings" to see them all, where each value comes from and what it overrides.
+
+| Topic | Keys |
+|---|---|
+| `contact` | `email`, `phone`, `teams`, `whatsapp`, `linkedin` (unset: your profile's own), `preferred_channel` (one of email, phone, teams, whatsapp, linkedin; default email), `allowed_channels` (default email and phone) |
+| `consent` | `required_to_apply` (Claude may tick a consent a form needs to send your application; default false), `optional` (mail, talent pools, sharing; default false) |
+
+A cenk plugin may keep its own settings for its own folder (`cenk-settings.json` there): another address for work, say. They win over the profile's there only. `settings.common` keeps counting for every plugin, after a topic's own value.
+
 ## What it holds itself
 
 **No personal data.** The plugin is a script, a skill and a start-up hook; your profile is a file in your own Drive or on your computer. Who else sees it: [PRIVACY.md](PRIVACY.md).
@@ -42,6 +53,8 @@ A plugin builds on it by declaring it in `dependencies` in its `plugin.json`:
 - `"dependencies": [{ "name": "cenk-base", "marketplace": "cenk" }]` works both in the `cenk` catalog and in a plugin's own local marketplace (with the allowlist below); installing the plugin installs and enables cenk-base. In the same marketplace the plain `"cenk-base"` works too.
 - In another marketplace, `{ "name": "cenk-base", "marketplace": "<cenk-base's marketplace>" }`: cenk-base is installed with it only when the plugin's `marketplace.json` has `"allowCrossMarketplaceDependenciesOn": ["<cenk-base's marketplace>"]` and that marketplace is added too; otherwise the plugin fails to load until cenk-base is installed.
 - An installed plugin updated to a version that adds the dependency: `claude plugin update` does not install cenk-base, and the plugin fails to load until `claude plugin install <plugin>` runs again. Its set-up step checks this and re-runs the install or tells the person.
+
+A plugin's own settings: one key list per topic, `setting-keys/<topic>.json` in its folder, the shape of [setting-keys/consent.json](setting-keys/consent.json) (types `bool`, `choice`, `choices`, `text`). It names that folder to every call (`--keys <folder>`, or `key_dirs=[...]` from Python) and its own main folder for the folder layer (`--folder <dir>`, `folder=`). From Python: `read_setting(load(), topic, key, key_dirs, folder)` gives the value or raises `ProfileError` (code 2: no such key; 1: a value the key does not take); `settings_report(...)` gives a set-up check every row and problem. A topic with no key list is still answered as before 0.3.0, with a line on stderr.
 
 The start-up hook puts `CENK_BASE=<this plugin's folder>` into each session's environment, so a script run from the Bash tool can call `python -I "$CENK_BASE/lib/profile.py" get person.name`, or load it as a module by its path (see the top of [lib/profile.py](lib/profile.py)). Only Bash tool commands get `CENK_BASE`: not PowerShell tool commands on Windows, and not other hooks. A script that finds it missing says so plainly and names the cause: cenk-base not installed or enabled, its start-up hook failed (Claude Code shows no error for that), or a session started before it was; the fix is `claude plugin install <plugin>@<marketplace>` and a new session. Tests: `sh tests/run.sh`.
 

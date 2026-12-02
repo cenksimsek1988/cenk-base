@@ -1,0 +1,18 @@
+{
+  "topic": "consent",
+  "about": "What Claude may tick for the person on a form.",
+  "keys": {
+    "required_to_apply": {
+      "type": "bool",
+      "default": false,
+      "meaning": "Claude may tick a consent that a form requires to send the application: its privacy notice, the use of the data for this application.",
+      "read_by": ["cenk-jobs"]
+    },
+    "optional": {
+      "type": "bool",
+      "default": false,
+      "meaning": "Claude may tick a consent that a form does not require: mail, talent pools, sharing with other companies.",
+      "read_by": ["cenk-jobs"]
+    }
+  }
+}

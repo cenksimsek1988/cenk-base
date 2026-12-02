@@ -1,0 +1,50 @@
+{
+  "topic": "contact",
+  "about": "How a form or an employer may reach the person.",
+  "keys": {
+    "email": {
+      "type": "text",
+      "fact": "person.email",
+      "meaning": "The email address given for reaching the person; unset: the profile's person.email.",
+      "read_by": ["cenk-jobs"]
+    },
+    "phone": {
+      "type": "text",
+      "fact": "person.phone",
+      "meaning": "The phone number given for reaching the person; unset: the profile's person.phone.",
+      "read_by": ["cenk-jobs"]
+    },
+    "teams": {
+      "type": "text",
+      "fact": "person.teams",
+      "meaning": "The Teams address given for reaching the person; unset: the profile's person.teams.",
+      "read_by": ["cenk-jobs"]
+    },
+    "whatsapp": {
+      "type": "text",
+      "fact": "person.whatsapp",
+      "meaning": "The WhatsApp number given for reaching the person; unset: the profile's person.whatsapp.",
+      "read_by": ["cenk-jobs"]
+    },
+    "linkedin": {
+      "type": "text",
+      "fact": "person.links.linkedin",
+      "meaning": "The LinkedIn address given for reaching the person; unset: the profile's person.links.linkedin.",
+      "read_by": ["cenk-jobs"]
+    },
+    "preferred_channel": {
+      "type": "choice",
+      "allowed": ["email", "phone", "teams", "whatsapp", "linkedin"],
+      "default": "email",
+      "meaning": "The one channel named where a form allows only one.",
+      "read_by": ["cenk-jobs"]
+    },
+    "allowed_channels": {
+      "type": "choices",
+      "allowed": ["email", "phone", "teams", "whatsapp", "linkedin"],
+      "default": ["email", "phone"],
+      "meaning": "The channels a form or a message may name for reaching the person.",
+      "read_by": ["cenk-jobs"]
+    }
+  }
+}
