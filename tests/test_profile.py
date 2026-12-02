@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -299,6 +300,15 @@ with module.locked(sys.argv[2]):
     print("held", flush=True)
     time.sleep(120)
 """
+# A session whose write stops between its temporary copy and the replace, until it is killed.
+STUCK_WRITE = """
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("cenk_profile", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+os.replace = lambda *paths: time.sleep(120)
+module.set_value("person.phone", "+1 555 0199")
+"""
 
 
 class Writers(Base):
@@ -403,6 +413,57 @@ class Writers(Base):
             self.assertFalse(os.path.exists(self.path))
         self.assertEqual(self.run_cli("create")[0], 0)
         self.assertEqual(read(self.path), {})
+
+    def test_left_over_copy_removed(self):
+        """0.2.7: a killed writer's temporary copy holds every value; the next set, erase or create removes it."""
+        os.environ["CENK_HOME"] = self.home
+        left = os.path.join(self.home, ".profile.json.4242.1700000000000.tmp")
+        theirs = [os.path.join(self.home, name) for name in (".profile.json.tmp", "profile.json.bak", "notes.1.2.tmp")]
+        for path in theirs:  # not a writer's copy: the person's own files stay
+            write(path, {})
+        write(left, {"person": {"phone": "+1 555 0199"}})
+        self.assertEqual(P.erase("person.phone"), (self.path, False))  # nothing to erase in the profile itself
+        self.assertFalse(os.path.exists(left))
+        write(left, {"person": {"phone": "+1 555 0199"}})
+        self.assertEqual(P.set_value("person.name", "Ada Lovelace"), (self.path, False))  # unchanged, still swept
+        self.assertFalse(os.path.exists(left))
+        os.remove(self.path)
+        write(left, {"person": {"phone": "+1 555 0199"}})
+        P.create()
+        self.assertFalse(os.path.exists(left))
+        self.assertEqual([os.path.exists(path) for path in theirs], [True, True, True])
+
+    def test_no_lock_only_an_old_copy_goes(self):
+        os.makedirs(self.path + ".lock")  # no lock can be taken: a copy may be a live writer's
+        os.environ["CENK_HOME"] = self.home
+        left = os.path.join(self.home, ".profile.json.4242.1700000000000.tmp")
+        write(left, {})
+        P.set_value("person.phone", "+1 555 0100")
+        self.assertTrue(os.path.exists(left))
+        long_ago = os.path.getmtime(left) - 2 * P.TEMP_AGE
+        os.utime(left, (long_ago, long_ago))
+        P.set_value("person.phone", "+1 555 0101", old="+1 555 0100")
+        self.assertFalse(os.path.exists(left))
+
+    def test_writer_killed_before_the_replace(self):
+        with open(self.path, "rb") as f:
+            before = f.read()
+        writer = subprocess.Popen([sys.executable, "-I", "-c", STUCK_WRITE, LIB], env=self.cli_env())
+        try:
+            for _ in range(400):  # until its temporary copy is there, 20 s at most
+                if self.left_over():
+                    break
+                time.sleep(0.05)
+            self.assertEqual(len(self.left_over()), 1)
+        finally:
+            writer.kill()
+            writer.wait()
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)  # the profile is whole
+        os.environ["CENK_HOME"] = self.home
+        self.assertEqual(P.set_value("person.phone", "+1 555 0100"), (self.path, True))  # the lock was freed
+        self.assertEqual(self.left_over(), [])  # and the killed writer's copy is gone
+        self.assertEqual(read(self.path)["person"], {"name": "Ada Lovelace", "phone": "+1 555 0100"})
 
     def test_lock_wait(self):
         try:

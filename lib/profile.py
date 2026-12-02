@@ -48,7 +48,8 @@ temporary file in the same folder, so a reader never sees half a file.
 One writer at a time: set, erase and create hold the operating system's lock on profile.json.lock beside the profile
 from the read to the replace, so two sessions never write over each other's change. The empty lock file stays; the
 system frees a killed writer's lock. A lock another session still holds after 10 s (CENK_BASE_LOCK_WAIT, seconds):
-exit 1, nothing written; run the command again.
+exit 1, nothing written; run the command again. A writer that was killed leaves its temporary copy of the profile
+(.profile.json.<pid>.<ms>.tmp); the next set, erase or create removes it.
 
 From another plugin's script (the SessionStart hook of cenk-base sets CENK_BASE to its folder; the stdlib has a module
 named profile, so load this one by its path):
@@ -82,6 +83,7 @@ BOM = chr(0xFEFF)  # a byte-order mark some editors put before JSON
 LOCK_AT = 1 << 30
 REFUSED = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}  # another process holds the lock
 HELD = {}  # a profile's path, case folded: [how many times this process holds its lock, the open fd; None: no lock]
+TEMP_AGE = 60.0  # seconds after which a temporary copy counts as left over, where no lock says so (see sweep)
 
 
 class ProfileError(Exception):
@@ -395,6 +397,34 @@ def write_target(**where):
     return path if path and not found["old"] and os.path.exists(path) else None
 
 
+def sweep(path):
+    """Removes the temporary copies a killed writer left beside the profile (.profile.json.<pid>.<ms>.tmp, made by
+    write_atomic): each holds every value of the profile, and before 0.2.7 nothing removed one, not even erase. Called
+    by a writer that holds the profile's lock, so none belongs to a live writer; where no lock could be taken, only a
+    copy older than TEMP_AGE seconds goes. One that cannot be removed now (a sync client holds it open) stays for the
+    next write. No other file is touched. Returns how many were removed."""
+    folder, name = os.path.split(path)
+    left_over = re.compile(r"^\." + re.escape(name) + r"\.\d+\.\d+\.tmp$")
+    held = HELD.get(os.path.normcase(os.path.abspath(path)), [0, None])[1] is not None
+    removed = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for entry in names:
+        if not left_over.match(entry):
+            continue
+        copy = os.path.join(folder, entry)
+        try:
+            if not held and time.time() - os.path.getmtime(copy) < TEMP_AGE:
+                continue
+            os.remove(copy)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def get(key, **where):
     """The value at a key, or ABSENT. Raises ProfileError without a readable profile."""
     parts = parse_key(key, True)
@@ -416,6 +446,7 @@ def set_value(key, value, old=ABSENT, yes=False, **where):
     parts = writable_key(key)
     with locked(write_target(**where)):
         path, data = read_for_write(**where)
+        sweep(path)
         parent = data
         for i, part in enumerate(parts[:-1]):
             if part not in parent:
@@ -469,6 +500,7 @@ def erase(key, yes=False, **where):
     parts = writable_key(key)
     with locked(write_target(**where)):
         path, data = read_for_write(**where)
+        sweep(path)  # also when the key is not there: a left-over copy may still hold its value
         current = get_in(data, parts)
         changed = remove_at(data, parts)
         if "history" in data:
@@ -553,6 +585,7 @@ def create(folder=None, **where):
     with locked(path):
         if os.path.exists(path):  # another session created it since the check above
             raise ProfileError(f"{path} exists already: nothing was created.", 1)
+        sweep(path)
         write_atomic(path, profile["data"] if profile["old"] else {})
     found = locate(**where)
     return path, (profile["path"] if profile["old"] else None), bool(found["path"]) and same_file(found["path"], path)
