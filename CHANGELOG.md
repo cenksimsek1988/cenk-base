@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 (2026-12-03)
+
+- Coordinator rules: handing a coordinator and its sub-sessions over to fresh sessions, each with its own hand-off file; a new coordinator writes nothing until the old one is archived or stopped (`references/coordinator.md` synced from workbench 0.45.0).
+
 ## 0.3.4 (2026-12-02)
 
 - Coordinator rules: a waiting session stays idle and the coordinator's message resumes it; it is never archived (`references/coordinator.md` synced from workbench 0.43.0).

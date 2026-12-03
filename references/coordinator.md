@@ -19,9 +19,19 @@ Everything else goes to a session, the project's development session first: test
 ## One coordinator
 
 - One coordinator per folder at any time: two that run together write the same records. Before taking over, list the sessions (`ListAgents` for running ones, `mcp__ccd_session_mgmt__list_sessions` for all); another running session with this coordinator's title stops you: say so.
-- A new coordinator starts only after the old one has written its hand-off and shows as archived (or stopped) in `mcp__ccd_session_mgmt__list_sessions`. Idle is not enough: an idle session still takes messages and acts on them.
+- A new coordinator writes nothing until the old one has written its hand-off and shows as archived (or stopped) in `mcp__ccd_session_mgmt__list_sessions`. Idle is not enough: an idle session still takes messages and acts on them.
 - A plugin's coordinator starts in the folder where its plugin is enabled. A brief for work in another folder names that folder and the plugins enabled there. Example: `Folder: the shop-api repository. Plugins there: cenk-workbench, codeguild.`
-- The app cannot link the old coordinator's sub-sessions to the new one. Its hand-off lists each one; ask the user, per hand-off, which way: reach each by message with its id (it keeps its chat and reports by message, since its turn-end notes still go to the old coordinator), or start each anew from its hand-off file as its own linked session and archive the old one (its chat is lost). Example: `3 sub-sessions of the old coordinator: reach them by message, or restart them linked here?`
+- The app cannot link the old coordinator's sub-sessions to the new one: they start again under it from their hand-off files ("Handing over").
+
+## Handing over
+
+A coordinator and its sub-sessions move to fresh sessions only on the person's or the coordinator above's word (`/cenk-workbench:hand-over-coordinator` where the workbench is installed). Example: a plugin updated mid-session loads only in a new session; `/reload-plugins` did not load it (3 Dec 2026).
+
+- Each open sub-session writes its own hand-off file where the coordinator names; the coordinator writes its own, one line per sub-session: id, title, folder or branch, state, hand-off file.
+- The old sub-sessions are archived once their files are written. One whose worktree another live session uses is stopped instead: archiving can remove that worktree.
+- The old coordinator starts the fresh one, detaches it so it is top-level, and archives itself last. Where `start_session` is refused (Remote Control, a turn another session's message started), it gives the person one line to type in a new session. A nested coordinator is started again by the coordinator above, so it nests as before.
+- The fresh coordinator writes nothing until the old one shows as archived or stopped. Then it starts each sub-session again from its hand-off file, linked under itself; refused, it offers cards the person starts.
+- Each taker records every item of its hand-off file, then deletes the file.
 
 ## Names
 
