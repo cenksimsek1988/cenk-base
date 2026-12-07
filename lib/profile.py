@@ -20,15 +20,16 @@ python -I profile.py [--keys <folder>]... [--folder <dir>] <command>      (pytho
   get <topic> <key>                  a listed setting's value: true or false, a word, words joined by ", ", a line of
                                      text, none for no value. Unset: the listed default. Example: get contact
                                      preferred_channel. A key its topic's list does not name: exit 2, naming the
-                                     nearest; a held value the key does not take: exit 1. A topic no list names is
-                                     answered as before 0.3.0, with a line on stderr. For a listed topic, get
-                                     settings.<topic>.<key> is the same
+                                     nearest; a held value the key does not take: exit 1; a topic no loaded list
+                                     names: exit 2. get settings.<topic>.<key> is the same; get
+                                     settings.common.<key> gives the profile's raw value there
   get <key>                          one value: a string as it is, anything else as JSON; [n] picks a list item.
                                      Example: get person.languages[0].level
   list [<topic>] [--json] [--permissions]
                                      every listed setting: its value, where it comes from and what it overrides, what
-                                     it takes, its meaning and who reads it; then NOTE and PROBLEM lines (a key set
-                                     that no list names, a value its key does not take). Exit 1 with a PROBLEM.
+                                     it takes, its meaning and who reads it; then NOTE and PROBLEM lines (a topic or
+                                     key set that no list names, a value its key does not take). Exit 1 with a
+                                     PROBLEM.
                                      --permissions: the permissions only
   set <key> <value|-> [--old <value>] [--yes] [--here|--common]
                                      compare-and-set: writes only when the file holds the --old value there (absent
@@ -65,9 +66,12 @@ cenk-settings.json, the same shape, for that folder only (another address for wo
 with --folder (from Python: folder). get reads, first match wins: that file's settings.<topic>, the profile's
 settings.<topic>, the profile's settings.common, the key's profile fact, the listed default. With a folder named, a
 setting's set or erase says where it applies: --here (that folder only) or --common (the profile, every cenk plugin).
-A topic no loaded key list names is read and written as before 0.3.0, with a line on stderr, until its plugin ships
-one. From Python: read_setting, settings_report. A key list marks a permission, what a session may do for the person,
-with "permission": "full" (full sets it) or "by-name" (set by its own name only); a permission's default is off.
+A topic no loaded key list names is refused (exit 2) by get <topic> <key>, get settings.<topic>.<key> and set;
+erase still takes it away, and get settings.<topic> still prints the raw section. A key of settings.common that no
+loaded list names is still written, with a line on stderr. From Python: read_setting,
+settings_report (setting, the raw value, is deprecated since 0.4.0). A key list marks a permission, what a session may
+do for the person, with "permission": "full" (full sets it) or "by-name" (set by its own name only); a permission's
+default is off.
 Nothing a setting cannot allow is a key: a password, an ID number, a CAPTCHA, a new account.
 
 A key under settings decides what sessions may do: set and erase change one only with --yes, given after the person's
@@ -248,7 +252,8 @@ def move_message(profile):
 
 
 def setting(profile, key, default=None, plugin="common"):
-    """A setting's raw value: settings.<plugin>, then settings.common, then the default."""
+    """Deprecated since 0.4.0, kept because plugins of today still require the name; a later version removes it. Use
+    read_setting. A setting's raw value, unchecked: settings.<plugin>, then settings.common, then the default."""
     settings = (profile.get("data") or {}).get("settings") or {}
     for section in (plugin, "common"):
         values = settings.get(section)
@@ -939,7 +944,8 @@ def key_of(lists, topic, key):
     """A listed key's entry, or ProfileError with code 2 naming the nearest ones: an unknown key is never unset."""
     if topic not in lists:
         raise ProfileError(f'No key list for the topic "{topic}".{nearest(topic, lists)} Topics: '
-                           f'{", ".join(sorted(lists))}.', 2)
+                           f'{", ".join(sorted(lists))}. Its plugin has to ship one ({KEYS_DIR}/{topic}.json) and '
+                           'name its folder with --keys.', 2)
     keys = lists[topic]["keys"]
     if key not in keys:
         raise ProfileError(f'No key "{key}" in the topic {topic}.{nearest(key, keys)} Keys: {", ".join(keys)}.', 2)
@@ -1061,7 +1067,7 @@ def settings_report(profile, key_dirs=(), folder=None, topic=None):
     type, allowed, default, meaning, read_by}], "problems": [...], "notes": [...]}. source is where the value comes
     from, below the next one it overrides ({source, text}) or None; a row whose held value the key does not take has
     the source "not allowed". problems: a key set that no list names, a value its key does not take, a section that is
-    no object. notes: a topic or a settings.common key that no loaded key list names (its plugin has to ship one).
+    no object, a topic that no loaded key list names. notes: a settings.common key that no loaded key list names.
     topic: only that one; one no list names is a ProfileError with code 2."""
     lists = key_lists(key_dirs)
     if topic is not None and topic not in lists:
@@ -1085,8 +1091,10 @@ def settings_report(profile, key_dirs=(), folder=None, topic=None):
                                               "it.")
                 continue
             if not listed and section != COMMON:
-                report["notes"].append(f"{where}: no key list names this topic; its plugin has to ship one "
-                                       f"({KEYS_DIR}/{section}.json).")
+                report["problems"].append(
+                    f"{where}: no loaded key list names this topic, so nothing reads it here. If its plugin is "
+                    f"installed, run list through that plugin's own command, which names its key list; if not, after "
+                    f"the person's yes: erase settings.{section} --yes{layer_flag}")
                 continue
             for key, raw in values.items():
                 at = f"settings.{section}.{key} ({name})"
@@ -1273,7 +1281,8 @@ def write_layer(parts, folder, here, common):
 def write_checks(parts, lists):
     """(entries, note) for a write under settings: the key-list entries its value is checked against (one for
     settings.<topic>.<key> of a listed topic, one per topic that lists the key for settings.common.<key>), and the
-    line to say when no loaded list names it: it is then written as before 0.3.0, unchecked."""
+    line to say when no loaded list names a settings.common key: it is then written unchecked. A topic no loaded list
+    names: ProfileError, code 2, nothing written."""
     topic = parts[1] if len(parts) > 1 else None
     if len(parts) == 1 or (len(parts) != 3 and (topic in lists or topic == COMMON)):
         raise ProfileError("A setting is written one key at a time: settings.<topic>.<key>. Nothing was written.", 2)
@@ -1282,9 +1291,9 @@ def write_checks(parts, lists):
     if topic == COMMON:
         entries = [lists[t]["keys"][parts[2]] for t in sorted(lists) if parts[2] in lists[t]["keys"]]
         return entries, (None if entries else f"No loaded key list names the key {parts[2]}: its value is not "
-                                              "checked, as before 0.3.0.")
-    return [], (f"No key list for the topic {topic}.{nearest(topic, lists)} Its plugin has to ship one "
-                f"({KEYS_DIR}/{topic}.json): its value is not checked, as before 0.3.0.")
+                                              "checked.")
+    raise ProfileError(f'No key list for the topic "{topic}".{nearest(topic, lists)} Its plugin has to ship one '
+                       f"({KEYS_DIR}/{topic}.json) and name its folder with --keys. Nothing was written.", 2)
 
 
 def held_now(parts, file):
@@ -1365,21 +1374,15 @@ def main(argv, key_dirs=(), folder=None):
     elif command == "get" and len(rest) in (1, 2):
         profile = load()
         named = tuple(rest) if len(rest) == 2 else setting_name(rest[0])
-        lists = key_lists(key_dirs) if named else {}
-        if named and named[0] in lists:  # a listed setting: its value in force, or an error; never an empty line
-            spec = key_of(lists, *named)
+        # A setting: its value in force, or an error; never an empty line. settings.common.<key> is no topic: raw.
+        if len(rest) == 2 and rest[0] == COMMON:
+            raise ProfileError(f"{COMMON} is no topic: get settings.{COMMON}.{rest[1]} gives the profile's raw value "
+                               "there.", 2)
+        if named and (len(rest) == 2 or named[0] != COMMON):
+            spec = key_of(key_lists(key_dirs), *named)
             print(setting_text(in_force(spec, named[0], named[1], layers(profile, folder), profile)[0]))
             if not profile["exists"]:
                 print(missing_message(profile), file=sys.stderr)
-        elif len(rest) == 2:  # a topic no key list names: answered as before 0.3.0, until its plugin ships one
-            if profile["exists"] and profile["error"]:
-                raise ProfileError(f"The profile {profile['path']} cannot be read ({profile['error']}). "
-                                   "Tell the person.", 1)
-            value = setting(profile, rest[1], None, rest[0])
-            print("" if value is None else text_of(value))
-            print(f"No key list for the topic {rest[0]}.{nearest(rest[0], lists)} Its plugin has to ship one "
-                  f"({KEYS_DIR}/{rest[0]}.json): answered as before 0.3.0, where nothing printed means unset or "
-                  "unknown.", file=sys.stderr)
         else:
             value = get(rest[0])
             if value is ABSENT:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-07)
+
+- Breaking: a topic no loaded key list names is an error, exit 2, nothing printed on stdout. `get <topic> <key>` and `get settings.<topic>.<key>` no longer answer it as before 0.3.0; `set settings.<topic>...` writes nothing. The message names the file its plugin has to ship (`setting-keys/<topic>.json`) and `--keys`. `erase` still takes such a topic away; `get settings.<topic>` still prints the raw section. `get common <key>` points to `get settings.common.<key>`.
+- `list` reports such a topic in the profile or a folder's `cenk-settings.json` as a PROBLEM (exit 1), with what to do: run `list` through its plugin's own command, or erase it after the person's yes. Before, a NOTE.
+- `settings.common` stays: read after a topic's own section; `get settings.common.<key>` gives its raw value; a key of it that no loaded list names is still written, with a line on stderr.
+- Tests: the two-writers test of a folder writes a listed topic of its own key list.
+- Deprecated: Python `setting()` (the raw, unchecked value). Kept because plugins of today still require the name; a later version removes it. Use `read_setting`.
+
 ## 0.3.5 (2026-12-03)
 
 - Coordinator rules: handing a coordinator and its sub-sessions over to fresh sessions, each with its own hand-off file; a new coordinator writes nothing until the old one is archived or stopped (`references/coordinator.md` synced from workbench 0.45.0).

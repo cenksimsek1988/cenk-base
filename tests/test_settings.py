@@ -186,17 +186,17 @@ class Get(Base):
         self.assertEqual(self.run_main("get", "acme", "drafts"), (0, "true", ""))
         self.assertEqual(self.run_main("get", "acme", "tone"), (0, "plain", ""))  # the topic's own first
 
-    def test_topic_without_a_key_list_answers_as_before(self):
-        """Until its plugin ships a key list (and cenk-base 0.4.0 makes it an error): the value or an empty line."""
+    def test_topic_without_a_key_list_is_refused(self):
+        """Since 0.4.0: a topic no loaded key list names is exit 2, never a value or an empty line."""
         self.profile({"settings": {"common": {"mode": "draft"}, "other": {"facts": ["a", "b"]}}})
-        code, out, err = self.run_main("get", "other", "facts")
-        self.assertEqual((code, out), (0, "a, b"))
-        self.assertIn("No key list for the topic other", err)
-        self.assertEqual(self.run_main("get", "other", "mode")[:2], (0, "draft"))
-        self.assertEqual(self.run_main("get", "other", "nothing")[:2], (0, ""))
-        code, out, err = self.run_main("get", "acme", "drafts", keys=False)  # acme's folder not named: unknown here
-        self.assertEqual((code, out), (0, ""))
-        self.assertIn("setting-keys/acme.json", err)
+        for argv in (("get", "other", "facts"), ("get", "other", "mode"), ("get", "other", "nothing"),
+                     ("get", "settings.other.facts")):
+            self.assertIn('No key list for the topic "other"', self.refused(2, *argv))
+        self.assertIn("get settings.common.mode", self.refused(2, "get", "common", "mode"))
+        self.assertEqual(self.run_main("get", "settings.other"), (0, '{\n  "facts": [\n    "a",\n    "b"\n  ]\n}', ""))
+        self.assertIn("Its plugin has to ship one (setting-keys/other.json)", self.refused(2, "get", "other", "facts"))
+        self.assertIn("setting-keys/acme.json", self.refused(2, "get", "acme", "drafts", keys=False))
+        self.assertEqual(self.run_main("get", "settings.common.mode"), (0, "draft", ""))  # no topic: the raw value
         self.assertIn("Nearest: contact", self.run_main("get", "contat", "email")[2])
 
     def test_read_setting(self):
@@ -419,14 +419,21 @@ class Set(Base):
         self.assertEqual(code, 0)
         self.assertIn("No loaded key list names the key mode", err)
 
-    def test_topic_without_a_key_list_is_written_as_before(self):
-        code, out, err = self.run_main("set", "settings.other.mode", '"draft"', "--yes")
-        self.assertEqual(code, 0)
-        self.assertIn("No key list for the topic other", err)
-        self.assertEqual(self.run_main("set", "settings.other.mode", "draft", "--old", '"draft"', "--yes")[0], 2)
-        self.assertEqual(self.run_main("set", "settings.other", '{"mode": "confirm"}', "--old", '{"mode": "draft"}',
-                                       "--yes")[0], 0)
-        self.assertEqual(self.run_main("set", "settings.other.send_mode", '"confirm"')[0], 1)  # asked first, as before
+    def test_topic_without_a_key_list_is_not_written(self):
+        """Since 0.4.0: exit 2, the file byte-identical; erase still takes such a topic away."""
+        self.profile({"settings": {"other": {"mode": "draft"}}})
+        with open(self.path, "rb") as f:
+            before = f.read()
+        for argv in (("set", "settings.other.mode", '"confirm"', "--old", '"draft"', "--yes"),
+                     ("set", "settings.other.new", '"x"', "--yes"),
+                     ("set", "settings.other", '{"mode": "confirm"}', "--old", '{"mode": "draft"}', "--yes"),
+                     ("set", "settings.other.a.b", '"x"', "--yes"),
+                     ("set", "settings.other.send_mode", '"confirm"')):
+            self.assertIn('No key list for the topic "other". Its plugin has to ship one', self.refused(2, *argv))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(self.run_main("erase", "settings.other", "--yes")[0], 0)
+        self.assertIs(self.held("settings.other"), P.ABSENT)
 
 
 class Listing(Base):
@@ -474,7 +481,7 @@ class Listing(Base):
         write(self.here, {"settings": {"common": {"tone": "warm"}, "acme": {"facts": ["z"]}}})
         code, out, err = self.run_main("list", folder=True)
         self.assertEqual(code, 1)
-        self.assertIn("5 of the settings need a repair", err)
+        self.assertIn("6 of the settings need a repair", err)
         for line in (
                 "PROBLEM settings.contact.prefered_channel (common): set, and no such key. Nearest: preferred_channel, "
                 "allowed_channels. Nothing reads it. After the person's yes: erase settings.contact.prefered_channel "
@@ -485,8 +492,9 @@ class Listing(Base):
                 "warm. Reading it fails until it is set again.",
                 "PROBLEM settings.common (folder): a folder's settings have no common section. Nothing reads it.",
                 "NOTE settings.common.mode (common): no loaded key list names this key.",
-                "NOTE settings.other (common): no key list names this topic; its plugin has to ship one "
-                "(setting-keys/other.json).",
+                "PROBLEM settings.other (common): no loaded key list names this topic, so nothing reads it here. "
+                "If its plugin is installed, run list through that plugin's own command, which names its key list; "
+                "if not, after the person's yes: erase settings.other --yes --common",
                 "contact.preferred_channel = ? (not allowed)", "acme.facts = ? (not allowed) [permission]"):
             self.assertIn(line, out.splitlines())
         code, out, err = self.run_main("list", "consent", folder=True)  # none of it is about consent
@@ -782,16 +790,19 @@ class CommandLine(Base):
 
     def test_two_writers_of_a_folder(self):
         self.profile({})
+        names = [f"{n}{i}" for n in "ab" for i in range(8)]
+        write(os.path.join(self.keys, "race.json"), {"topic": "race", "about": "Two writers.", "keys": {
+            name: {"type": "text", "meaning": "A key.", "read_by": ["race"]} for name in names}})
         script = ("import subprocess, sys\n"
-                  "lib, work, name = sys.argv[1:4]\n"
-                  "print(sum(subprocess.run([sys.executable, '-I', '-B', lib, '--folder', work, 'set',\n"
-                  "    'settings.other.' + name + str(i), '1', '--here', '--yes'], capture_output=True,\n"
+                  "lib, keys, work, name = sys.argv[1:5]\n"
+                  "print(sum(subprocess.run([sys.executable, '-I', '-B', lib, '--keys', keys, '--folder', work,\n"
+                  "    'set', 'settings.race.' + name + str(i), '1', '--here', '--yes'], capture_output=True,\n"
                   "    timeout=60).returncode != 0\n"
                   "    for i in range(8)))\n")
-        sessions = [subprocess.Popen([sys.executable, "-I", "-B", "-c", script, LIB, self.work, name],
+        sessions = [subprocess.Popen([sys.executable, "-I", "-B", "-c", script, LIB, self.keys, self.work, name],
                                      stdout=subprocess.PIPE, text=True, env=dict(os.environ)) for name in "ab"]
         self.assertEqual([session.communicate(timeout=300)[0].strip() for session in sessions], ["0", "0"])
-        self.assertEqual(sorted(read(self.here)["settings"]["other"]), sorted(f"{n}{i}" for n in "ab" for i in range(8)))
+        self.assertEqual(sorted(read(self.here)["settings"]["race"]), sorted(names))
         self.assertEqual(sorted(os.listdir(self.work)), ["cenk-settings.json", "cenk-settings.json.lock"])
 
 

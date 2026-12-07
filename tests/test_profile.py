@@ -270,10 +270,10 @@ class Command(Base):
         self.assertEqual(self.run_cli("set", "person.name", "-", "--old", "-", stdin='"x"')[0], 2)
         self.assertEqual(self.run_cli("set", "settings.common.mode", '"draft"')[0], 1)
         self.assertEqual(self.run_cli("set", "settings.common.mode", '"draft"', "--yes")[0], 0)
-        self.assertEqual(self.run_cli("get", "cenk-jobs", "mode")[1], "draft")
-        code, out, err = self.run_cli("get", "cenk-jobs", "nothing")  # a topic with no key list: as before 0.3.0
-        self.assertEqual((code, out), (0, ""))
-        self.assertIn("No key list for the topic cenk-jobs", err)
+        self.assertEqual(self.run_cli("get", "settings.common.mode")[1], "draft")
+        code, out, err = self.run_cli("get", "cenk-jobs", "nothing")  # a topic no loaded key list names: exit 2
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn('No key list for the topic "cenk-jobs"', err)
         self.assertEqual(self.run_cli("erase", "person.name")[0], 0)
         with open(os.path.join(home, "profile.json"), encoding="utf-8") as f:
             self.assertNotIn("Ada", f.read())
