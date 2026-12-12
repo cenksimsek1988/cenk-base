@@ -25,7 +25,7 @@ Everything else goes to a session, the project's development session first: test
 
 ## Handing over
 
-A coordinator and its sub-sessions move to fresh sessions only on the person's or the coordinator above's word (`/cenk-workbench:hand-over-coordinator` where the workbench is installed). Example: a plugin updated mid-session loads only in a new session; `/reload-plugins` did not load it (3 Dec 2026).
+A coordinator and its sub-sessions move to fresh sessions only on the person's or the coordinator above's word (`/cenk-workbench:hand-over-coordinator` where the workbench is installed). Example: a plugin installed or updated mid-session loads only in a new session; `/reload-plugins` did not load it (2 and 3 Dec 2026).
 
 - Each open sub-session writes its own hand-off file where the coordinator names; the coordinator writes its own, one line per sub-session: id, title, folder or branch, state, hand-off file.
 - The old sub-sessions are archived once their files are written. One whose worktree another live session uses is stopped instead: archiving can remove that worktree.
@@ -69,7 +69,8 @@ A coordinator and its sub-sessions move to fresh sessions only on the person's o
 - A sub-session reports each milestone in one line: plan approved, done, blocked (on what).
 - A session that sends the coordinator briefs runs in the coordinator's permission mode: the app holds a message from a session in a lower mode (auto) to one in a higher mode (bypass) until the person approves it there, and an approved one may still not arrive. Example: on 20 Nov 2026, 3 briefs from an auto-mode coordinator never arrived, even after approval over Remote Control; 69 from bypass-mode sessions all did.
 - A send that comes back undelivered or fails: read the receiver's transcript for the message, resend once, and if it is still missing ask the person to type it in that session, named with a link.
-- A message cannot run a slash command in another session: it arrives as text. After a plugin update, ask the person to type `/reload-plugins` here and in each open sub-session, named, with links. Example: `Type /reload-plugins here, in Development · cenk-jobs and in apply-acme.`
+- A message cannot run a slash command in another session: it arrives as text.
+- A plugin installed or updated mid-session reaches only new sessions: `/reload-plugins` did not load it in the desktop app (2 and 3 Dec 2026), nor changed settings (6 Nov 2026). Sessions that need the change move to fresh ones ("Handing over"); the others keep the old version until they end. Example: `Development · cenk-jobs needs 0.47.0: hand it over to a fresh session.`
 - Lessons, updates and fixes for a plugin (never questions) go up, never into the plugin from where it runs: one message to the plugin's coordinator, which passes them to "Coordinator · workbench".
 
 ## Hand-off files

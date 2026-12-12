@@ -135,9 +135,8 @@ class Writing(Base):
     def test_get(self):
         self.assertEqual(P.get("person.languages[0].level", **self.where), "C2")
         self.assertIs(P.get("person.phone", **self.where), P.ABSENT)
-        profile = P.load(**self.where)
-        self.assertEqual(P.text_of(P.setting(profile, "form_facts", None, "cenk-jobs")), "a, b")
-        self.assertEqual(P.setting(profile, "mode", None, "cenk-overtime"), "draft")
+        self.assertEqual(P.text_of(P.get("settings.cenk-jobs.form_facts", **self.where)), "a, b")
+        self.assertFalse(hasattr(P, "setting"))  # the raw setting() is gone since 0.5.0: read_setting
 
     def test_set_cas_history(self):
         self.assertEqual(P.set_value("person.phone", "+1 555 0100", **self.where), (self.path, True))

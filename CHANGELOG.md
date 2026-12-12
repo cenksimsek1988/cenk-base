@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 (2026-12-12)
+
+- Breaking: Python `setting()` (the raw, unchecked value, deprecated in 0.4.0) is removed. Use `read_setting`, or `get` for a raw value. No cenk plugin calls it: cenk-jobs reads through `read_setting` since 0.88.0, cenk-overtime through the command line.
+- Coordinator rules: a plugin installed mid-session, not only one updated, loads only in a new session (`references/coordinator.md` synced from workbench 0.47.0).
+
 ## 0.4.0 (2026-12-07)
 
 - Breaking: a topic no loaded key list names is an error, exit 2, nothing printed on stdout. `get <topic> <key>` and `get settings.<topic>.<key>` no longer answer it as before 0.3.0; `set settings.<topic>...` writes nothing. The message names the file its plugin has to ship (`setting-keys/<topic>.json`) and `--keys`. `erase` still takes such a topic away; `get settings.<topic>` still prints the raw section. `get common <key>` points to `get settings.common.<key>`.

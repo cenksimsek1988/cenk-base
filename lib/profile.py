@@ -69,7 +69,7 @@ setting's set or erase says where it applies: --here (that folder only) or --com
 A topic no loaded key list names is refused (exit 2) by get <topic> <key>, get settings.<topic>.<key> and set;
 erase still takes it away, and get settings.<topic> still prints the raw section. A key of settings.common that no
 loaded list names is still written, with a line on stderr. From Python: read_setting,
-settings_report (setting, the raw value, is deprecated since 0.4.0). A key list marks a permission, what a session may
+settings_report (setting, the raw value, is gone since 0.5.0). A key list marks a permission, what a session may
 do for the person, with "permission": "full" (full sets it) or "by-name" (set by its own name only); a permission's
 default is off.
 Nothing a setting cannot allow is a key: a password, an ID number, a CAPTCHA, a new account.
@@ -249,17 +249,6 @@ def missing_message(profile):
 def move_message(profile):
     return (f"The profile is at an old place ({profile['path']}, found by {profile['scope']}). Ask the person to move "
             f"it to {profile['suggested']}: profile.py create copies it there, then pin after their yes.")
-
-
-def setting(profile, key, default=None, plugin="common"):
-    """Deprecated since 0.4.0, kept because plugins of today still require the name; a later version removes it. Use
-    read_setting. A setting's raw value, unchecked: settings.<plugin>, then settings.common, then the default."""
-    settings = (profile.get("data") or {}).get("settings") or {}
-    for section in (plugin, "common"):
-        values = settings.get(section)
-        if isinstance(values, dict) and key in values:
-            return values[key]
-    return default
 
 
 def text_of(value):
