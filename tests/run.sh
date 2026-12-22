@@ -18,4 +18,5 @@ done
 
 "$PY" -I -B "$T/test_profile.py"
 "$PY" -I -B "$T/test_settings.py"
+"$PY" -I -B "$T/test_datamap.py"
 sh "$T/test-hook.sh"
