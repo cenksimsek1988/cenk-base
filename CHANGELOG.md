@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-22)
+
+- Coordinator rules: "Load on one computer". At most `CENK_MAX_ACTIVE_SESSIONS` sessions (default 2) work at once; a message for many sessions (good night, a freeze, a hand-over) goes in waves of that size; one heavy job (a full test suite, a build) on the computer at a time. Why: on 22 Dec 2026 a landing on a Windows PC woke several sessions and a 6-part test run, and the computer stopped answering.
+- Start-up hook: the session's environment also gets `GIT_PAGER=cat`, `GIT_EDITOR=true` and `GIT_TERMINAL_PROMPT=0`, each only when the person has no value of their own, so a git command in the Bash tool never waits on a pager, an editor or a password prompt nobody sees.
+- `tools/load-watch.ps1`: a Windows watcher for reproducing a freeze safely. It logs free memory, free commit, CPU, handles and process counts every few seconds to a CSV in %TEMP%; with `-Brake` it stops only the known heavy test runs (cenk-jobs `tests/parallel.py`, `tests/run.sh`, `tests/commands.py`) when free commit or the count of short-lived processes crosses its limit. Not part of the plugin's hooks.
+- Tests: `tests/test-hook.sh` checks the git lines, a person's own value kept, and that a commit without a message ends at once instead of waiting (bounded at 20 s).
+
 ## 0.7.0 (2026-12-22)
 
 - `lib/writes.py`: the write detector, out of the source guard, so the workbench's plan gate uses the same one. `writes(tool, input, cwd)` answers which paths, git commands, inline code and PowerShell text a call writes; `first_hit(writes, roots)` names the first folder it writes into.

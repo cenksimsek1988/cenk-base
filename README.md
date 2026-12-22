@@ -46,6 +46,10 @@ Some settings are permissions: what Claude may do for you, off until you turn th
 
 Say it in plain words: "show my profile", "where is my profile", "change my phone number in my profile", "erase my address", "move my profile". Claude asks before it changes a setting or your Claude settings, and never stores ID numbers, passwords or card numbers. After an erase, Claude tells you how to delete the earlier versions Google Drive keeps.
 
+## When the computer stops answering
+
+`tools/load-watch.ps1` (Windows) logs the computer's load every few seconds to a CSV in %TEMP%, so a freeze while Claude sessions work can be looked at afterwards. Start it in its own PowerShell window before the step that froze the computer: `powershell -ExecutionPolicy Bypass -File <cenk-base>/tools/load-watch.ps1 -Brake`. With `-Brake` it stops only the known heavy test runs when memory or the process count crosses its limit, never a Claude session or an app of yours. The coordinator rules' "Load on one computer" keep the number of working sessions down (`CENK_MAX_ACTIVE_SESSIONS`, default 2).
+
 ## Needs
 
 Claude Code 2.1.284 or later, and Python 3 on your computer.

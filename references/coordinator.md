@@ -49,6 +49,16 @@ A coordinator and its sub-sessions move to fresh sessions only on the person's o
 - While the person drives the coordinator over Remote Control, `start_session` is refused, even for a session they asked for: offer a card they start from the desktop, or run a short piece in a subagent. Seen 23 Nov 2026.
 - Idle is not done: a session shows idle while it waits on a background job or the person. Read its last turn before reminding it.
 
+## Load on one computer
+
+Every session that works runs its own processes on the person's computer: its turns, its subagents, its hooks on each tool call, and whatever it starts (tests, builds, Chrome). Too many at once and the computer stops answering: the mouse moves, but Task Manager and the shutdown menu do not open (22 Dec 2026, after a landing on a Windows PC where each process start waits for the endpoint protection's scan).
+
+- At most `CENK_MAX_ACTIVE_SESSIONS` sessions work at once, the coordinator not counted: default 2. Read it with `echo "${CENK_MAX_ACTIVE_SESSIONS:-2}"`.
+- A message for many sessions (good night, a commit freeze, a hand-over, a plugin update) goes in waves of that size: the next wave once each session of the one before has reported or gone idle. A session that only records the message and acts later counts as done once it has replied. Example: with 2, the good-night message goes to the two development sessions, then to the two job-search sessions.
+- Starting sessions again from hand-off files follows the same waves.
+- One heavy job on the computer at a time, whichever session runs it: a full test suite, a build, a container start. A brief that asks for one says so; a second waits for the first to report. Example: "Development · cenk-jobs runs its full suite; Development · workbench waits for its report before its own."
+- When the person says the computer is slow or froze, send nothing more: say what is running and let them choose what to stop.
+
 ## Questions and go-aheads
 
 | Session | Asks the person | Sends the coordinator above |
