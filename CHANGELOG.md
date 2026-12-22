@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 (2026-12-22)
+
+- `lib/writes.py`: the write detector, out of the source guard, so the workbench's plan gate uses the same one. `writes(tool, input, cwd)` answers which paths, git commands, inline code and PowerShell text a call writes; `first_hit(writes, roots)` names the first folder it writes into.
+- Shell parsing follows the workbench guard's splitter instead of `shlex`: heredoc bodies are text, not commands (a body line that says `rm` is no longer a write); writes inside `$( )`, `sh -c` and `eval` count; a `cd` inside `( )` ends with it; `if ...; then rm x` is seen.
+- Source guard: same decisions with the new parser; still fails open, also when `lib/writes.py` cannot load.
+- Tests: `tests/test_writes.py`.
+
 ## 0.6.0 (2026-12-22)
 
 - Records: `references/data-design.md`, the rules every cenk plugin and the workbench follow for the records a plugin keeps in the person's folder (one home per fact, two sources joined by a rule the person names, an index plus one detail file per item, a byte budget on eager files, structures that grow by addition, three-step migrations). Moved here from the workbench's data and runtime rules, so plugins that never load the workbench follow them too.

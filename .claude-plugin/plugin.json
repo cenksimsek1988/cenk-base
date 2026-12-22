@@ -1,6 +1,6 @@
 {
   "name": "cenk-base",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "The shared base of the cenk-* plugins and the workbench: one profile with your own facts and settings, in one cenk folder in your Google Drive or on your computer, read and written the same way by every cenk plugin, and the rules and checks that keep every plugin's records free of duplicates and light to load.",
   "author": { "name": "Cenk Simsek" },
   "homepage": "https://github.com/cenksimsek1988/cenk-base",
