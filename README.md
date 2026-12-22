@@ -1,6 +1,8 @@
 # cenk-base
 
-The shared base of the cenk plugins for Claude Code (cenk-jobs, cenk-overtime and those to come). You do not use it on its own: a cenk plugin installs it as its parent, so that every cenk plugin reads and writes your own facts in one place, the same way.
+The shared base of the cenk plugins for Claude Code (cenk-jobs, cenk-overtime and those to come) and of the cenk-workbench, which builds them. You do not use it on its own: a cenk plugin installs it as its parent, so that every cenk plugin reads and writes your own facts in one place, the same way, and keeps its records by the same rules.
+
+It holds code and rules, never your data: where the profile and the records live, how they are read and written, and the checks that keep them in shape.
 
 ## What it stores, and where
 
@@ -60,6 +62,21 @@ A plugin's own settings: one key list per topic, `setting-keys/<topic>.json` in 
 
 The start-up hook puts `CENK_BASE=<this plugin's folder>` into each session's environment, so a script run from the Bash tool can call `python -I "$CENK_BASE/lib/profile.py" get person.name`, or load it as a module by its path (see the top of [lib/profile.py](lib/profile.py)). Only Bash tool commands get `CENK_BASE`: not PowerShell tool commands on Windows, and not other hooks. A script that finds it missing says so plainly and names the cause: cenk-base not installed or enabled, its start-up hook failed (Claude Code shows no error for that), or a session started before it was; the fix is `claude plugin install <plugin>@<marketplace>` and a new session. Tests: `sh tests/run.sh`.
 
-`references/coordinator.md` is the shared coordinator rules: a synced copy of the workbench file, made by the workbench's `scripts/sync-shared.sh` (never edit it here). cenk-* coordinator skills read it via `$CENK_BASE/references/coordinator.md`.
+### Records: the data design and the data map
+
+`references/data-design.md` is the rules every cenk plugin and the workbench follow for the records a plugin keeps in the person's folder: one home per fact, two sources joined by a rule the person names, an index plus one detail file per item, a byte budget on every file each run reads, and structures that grow by addition. Nothing loads it into a session: a plugin's plan, review and plugin check read it when a record changes.
+
+A plugin that keeps records declares them in `data-map.json` at its root, and `lib/datamap.py` checks both the map and a folder:
+
+```sh
+python -I "$CENK_BASE/lib/datamap.py" lint data-map.json
+python -I "$CENK_BASE/lib/datamap.py" check data-map.json --root <records folder> [--at <file name>=<path>]...
+```
+
+`check` prints counts per check id (`twice`, `undeclared-key`, `oversize`, `orphan-detail`, ...) and the map's own names, never a value or an id; exit 1 on a fault. A known duplicate is listed in the map's `twice`, with why and what ends it, and counted apart.
+
+### Coordinator rules
+
+`references/coordinator.md` is the source of the shared coordinator rules (since 0.6.0; until then a copy of the workbench's). cenk-* coordinator skills and the workbench's session skills read it via `$CENK_BASE/references/coordinator.md`; change it here only.
 
 Privacy: [PRIVACY.md](PRIVACY.md). License: MIT.

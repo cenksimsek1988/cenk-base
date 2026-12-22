@@ -1,6 +1,6 @@
 # Coordinator rules, shared
 
-Read first by every coordinator skill (the workbench's `coordinate-sessions`, cenk-jobs' `coordinate`); each skill adds its own domain part. The source is in the workbench; cenk-base carries a copy for the cenk-* plugins, made by the workbench's `scripts/sync-shared.sh`. Not a skill: nothing here starts on its own.
+Read first by every coordinator skill (the workbench's `coordinate-sessions`, cenk-jobs' `coordinate`); each skill adds its own domain part. The source is here, in cenk-base (since 0.6.0); the workbench and the cenk-* plugins read it as `$CENK_BASE/references/coordinator.md`. Not a skill: nothing here starts on its own.
 
 ## The coordinator only coordinates
 
