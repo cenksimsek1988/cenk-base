@@ -4,8 +4,9 @@
 
 - Records: `references/data-design.md`, the rules every cenk plugin and the workbench follow for the records a plugin keeps in the person's folder (one home per fact, two sources joined by a rule the person names, an index plus one detail file per item, a byte budget on eager files, structures that grow by addition, three-step migrations). Moved here from the workbench's data and runtime rules, so plugins that never load the workbench follow them too.
 - `lib/datamap.py`: `lint <data-map.json>` checks a plugin's data map; `check <data-map.json> --root <folder>` checks a records folder against it and prints counts per check id (`unknown-file`, `missing`, `oversize`, `bad-json`, `bad-version`, `bad-shape`, `undeclared-key`, `twice`, `orphan-detail`, `missing-detail`, `detail-id`; `known-twice` apart), never a value or an id unless `--ids`. Exit 1 on a fault.
+- Source guard: a PreToolUse hook (`hooks/source-guard.py`) denies a write into a plugin's source (an installed plugin's folder, a local marketplace's repository, the plugin cache) to every session not opened in that repository: Edit, Write, MultiEdit, NotebookEdit by path; Bash and PowerShell commands that write there. Reading stays free. Fails open without Python or on its own error.
 - Coordinator rules: `references/coordinator.md` is now the source, no longer a copy of the workbench's; the workbench reads it here.
-- Tests: `tests/test_datamap.py`.
+- Tests: `tests/test_datamap.py`, `tests/test_source_guard.py`.
 
 ## 0.5.0 (2026-12-12)
 

@@ -75,6 +75,10 @@ python -I "$CENK_BASE/lib/datamap.py" check data-map.json --root <records folder
 
 `check` prints counts per check id (`twice`, `undeclared-key`, `oversize`, `orphan-detail`, ...) and the map's own names, never a value or an id; exit 1 on a fault. A known duplicate is listed in the map's `twice`, with why and what ends it, and counted apart.
 
+### The source guard
+
+A plugin is changed only by a session opened in its own repository. `hooks/source-guard.py`, a PreToolUse hook, denies every other session a write into any folder Claude Code loads a plugin from: each installed plugin's folder, each local marketplace's repository (a plugin loaded in place) and Claude Code's plugin cache. It sees Edit, Write and the like by their path, and Bash and PowerShell commands that write there (redirections, cp, mv, rm, sed -i, git's writing subcommands, inline code that names the folder, a cd into it). Reading stays free. Every plugin built on cenk-base gets it, so the rule is defined once. A script that writes into a plugin folder it does not name on its command line is not seen. Without Python, or on an error of its own, the guard lets the call through.
+
 ### Coordinator rules
 
 `references/coordinator.md` is the source of the shared coordinator rules (since 0.6.0; until then a copy of the workbench's). cenk-* coordinator skills and the workbench's session skills read it via `$CENK_BASE/references/coordinator.md`; change it here only.
