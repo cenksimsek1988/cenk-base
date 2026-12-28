@@ -1,0 +1,40 @@
+# The own tests, then every public plugin built on cenk-base against this version. On main, a version all of them pass
+# becomes the branch "stable", which is what the catalog installs: a main that breaks a plugin reaches nobody.
+# The private plugins are not seen here: the computer that pushes runs their checks (README, "The chain").
+name: chain
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: chain-${{ github.ref }}
+jobs:
+  own:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: sh tests/run.sh
+  downstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: python -I lib/chain.py downstream . --setup
+  stable:
+    needs: [own, downstream]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: git push origin HEAD:refs/heads/stable

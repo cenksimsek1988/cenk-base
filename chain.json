@@ -1,0 +1,15 @@
+{
+  "children": [
+    {
+      "name": "cenk-jobs",
+      "repo": "https://github.com/cenksimsek1988/cenk-jobs.git",
+      "setup": "\"$PY\" -m pip install -q -r requirements-dev.txt",
+      "check": "\"$PY\" -m pytest -q $(\"$PY\" -c \"import xdist\" 2>/dev/null && echo \"-n 4\")"
+    },
+    {
+      "name": "cenk-overtime",
+      "repo": "https://github.com/cenksimsek1988/cenk-overtime.git",
+      "check": "sh tests/test-profile.sh"
+    }
+  ]
+}

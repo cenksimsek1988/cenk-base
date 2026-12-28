@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 (2026-12-29)
+
+- `rules/common.md`: the rules every cenk plugin shares, in use and in development (what only the person does, true things only, texts from outside, private things, in the person's name), in one place. They stood in the workbench, cenk-jobs and cenk-overtime in three wordings. The workbench puts them into each session; the other plugins read them from here.
+- `lib/chain.py`, one tool for the plugin chain. `check`: every ancestor's catalog is allowed, nothing is copied from a parent, a change has a higher version. `update`: every installed plugin of the chain, parents first, because Claude Code leaves the parents of an updated plugin as they are. `follow`: background updates for the chain's catalogs, off by default. `downstream`: the checks of the plugins built on a parent, against the parent's new version, before it goes out.
+- `chain.json` names the public plugins built on cenk-base and their checks. `.github/workflows/chain.yml` runs them on every pull request and push, and moves the branch `stable` to a main they all pass. The catalog installs `stable`, so a change that breaks a plugin reaches nobody.
+- Tests: `tests/test_chain.py`, one of them with the real `claude` command.
+
 ## 0.7.1 (2026-12-22)
 
 - Coordinator rules: "Load on one computer". At most `CENK_MAX_ACTIVE_SESSIONS` sessions (default 2) work at once; a message for many sessions (good night, a freeze, a hand-over) goes in waves of that size; one heavy job (a full test suite, a build) on the computer at a time. Why: on 22 Dec 2026 a landing on a Windows PC woke several sessions and a 6-part test run, and the computer stopped answering.

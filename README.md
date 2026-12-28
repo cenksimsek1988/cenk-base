@@ -66,6 +66,16 @@ A plugin's own settings: one key list per topic, `setting-keys/<topic>.json` in 
 
 The start-up hook puts `CENK_BASE=<this plugin's folder>` into each session's environment, so a script run from the Bash tool can call `python -I "$CENK_BASE/lib/profile.py" get person.name`, or load it as a module by its path (see the top of [lib/profile.py](lib/profile.py)). Only Bash tool commands get `CENK_BASE`: not PowerShell tool commands on Windows, and not other hooks. A script that finds it missing says so plainly and names the cause: cenk-base not installed or enabled, its start-up hook failed (Claude Code shows no error for that), or a session started before it was; the fix is `claude plugin install <plugin>@<marketplace>` and a new session. Tests: `sh tests/run.sh`.
 
+### The chain: what a child gets, and how it stays current
+
+A plugin gets its parents' rules, code and tools by declaring them, and copies nothing. A change in a parent then reaches every plugin built on it with no change there.
+
+- **Common rules:** [rules/common.md](rules/common.md) holds what every cenk plugin shares, in use and in development. A skill of the child reads it at its start (`cat "$CENK_BASE/rules/common.md"`); the workbench puts it into each session itself. A rule only one plugin needs stays in that plugin, and one only development needs stays in the workbench or in that plugin's own dev plugin.
+- **Before a push:** `python -I "$CENK_BASE/lib/chain.py" check . --base origin/main` in the child. It fails when the marketplace does not allow every ancestor's catalog (Claude Code then leaves that parent out of an install and says nothing), when a text or code of a parent is copied, and when files changed without a higher version. A comment `chain: allow <reason>` excuses a copy up to the next empty line.
+- **On a computer:** `python -I lib/chain.py update` brings every installed plugin of the chain to its newest version, parents first; `claude plugin update <child>` alone leaves the parents where they are. `follow --yes` turns on background updates, which Claude Code keeps off for every catalog but Anthropic's; ask the person first. A private catalog also needs a git sign-in that asks nothing (`gh auth login`, then `gh auth setup-git`).
+- **A change that breaks a child:** `python -I lib/chain.py downstream . [--chain <chain.json>] [--src <folder of checkouts>]` runs the checks of the plugins in [chain.json](chain.json) against this checkout. [The workflow](.github/workflows/chain.yml) does it on every pull request and push, and only a main that all of them pass becomes the branch `stable`, which the catalog installs. Private plugins stand in the workbench's own list, and its pre-push check runs them.
+- **Taking something away:** add the new beside the old, move the children, then take the old away in a later version.
+
 ### Records: the data design and the data map
 
 `references/data-design.md` is the rules every cenk plugin and the workbench follow for the records a plugin keeps in the person's folder: one home per fact, two sources joined by a rule the person names, an index plus one detail file per item, a byte budget on every file each run reads, and structures that grow by addition. Nothing loads it into a session: a plugin's plan, review and plugin check read it when a record changes.

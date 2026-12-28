@@ -21,4 +21,5 @@ done
 "$PY" -I -B "$T/test_datamap.py"
 "$PY" -I -B "$T/test_writes.py"
 "$PY" -I -B "$T/test_source_guard.py"
+"$PY" -I -B "$T/test_chain.py"
 sh "$T/test-hook.sh"
