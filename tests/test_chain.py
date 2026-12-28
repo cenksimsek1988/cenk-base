@@ -262,8 +262,8 @@ class Chain(unittest.TestCase):
         self.run_chain("recorded", repo, "--commit", "HEAD~1")
 
     def test_a_check_does_not_see_the_persons_own_folders(self):
-        self.env.update(CENK_BASE="/nowhere", CENK_HOME="/nowhere")
-        self.children(mid='test -z "${CENK_BASE:-}${CENK_HOME:-}"')
+        self.env.update(CENK_BASE="/nowhere", CENK_HOME="/nowhere", ANOTHER=os.path.join(self.src, "leaf"), KEPT="1")
+        self.children(mid='test "${CENK_BASE:-}${CENK_HOME:-}${ANOTHER:-}$KEPT" = 1')
         self.downstream()
 
     def test_a_child_that_cannot_be_fetched_stops_it(self):

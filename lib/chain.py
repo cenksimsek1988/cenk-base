@@ -49,7 +49,7 @@ BLOCK = 4  # so are this many lines in a row that hold as many characters togeth
 ALLOW = "chain: allow"  # in a comment with the reason: the lines up to the next empty one may equal a parent's
 CHILD_TIMEOUT = 1800
 # The person's own folders and another copy of a parent: a child's check never sees them.
-OWN_ENV = ("CENK_BASE", "CENK_HOME", "CENK_PROFILE", "CENK_WORKBENCH", "CENK_BASE_DIR", "CENK_BASE_SRC", "CODEGUILD")
+OWN_ENV = ("CENK_BASE", "CENK_HOME", "CENK_PROFILE", "CENK_WORKBENCH", "CENK_BASE_DIR", "CENK_BASE_SRC")
 
 
 class Fault(Exception):
@@ -381,7 +381,8 @@ def copy_checkout(own, to):
 
 
 def run_child(child, folder, setup):
-    env = {k: v for k, v in os.environ.items() if k not in OWN_ENV}
+    env = {k: v for k, v in os.environ.items()  # nor any other plugin's folder a variable names
+           if k not in OWN_ENV and not os.path.isdir(os.path.join(v, ".claude-plugin"))}
     env["PY"] = sys.executable.replace("\\", "/")
     out = ""
     for step in ([child["setup"]] if setup and child.get("setup") else []) + [child["check"]]:
