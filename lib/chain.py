@@ -17,12 +17,15 @@ python -I chain.py follow [--off] [--yes]
     catalog but Anthropic's. Without --yes it shows what would change: they are the person's settings, so ask first.
 python -I chain.py downstream [<parent checkout>] [--chain <chain.json>]... [--src <folder>] [--setup]
     Runs the own check of every plugin built on the checkout against it, side by side, and exits 1 when one fails:
-    before a parent's change goes to main. The plugins come from the parent's chain.json and each --chain:
+    before a parent's change goes to main. The plugins come from the parent's chain.json, each --chain, and the
+    chain.json of each plugin they name, so a parent lists only its direct children:
       {"beside": [{"name", "repo"}], "children": [{"name", "repo", "check", "setup"}]}
     Each is copied from <src>/<name> when it is there, else cloned, into one folder beside the parent, where their checks
     find each other as ../<name>; $PY in a command is this Python. "beside" is only put there. --setup runs each child's
     setup first (it installs packages: for a throwaway machine). All passed on a clean checkout: the tree is recorded in
-    the git folder (claude/downstream.json), where a pre-push check can ask for it.
+    the git folder (claude/downstream.json).
+python -I chain.py recorded [<parent checkout>] [--commit <commit>] [--chain <chain.json>]...
+    Whether downstream passed with that commit (default HEAD) and every plugin of these lists: for a pre-push hook.
 
 Standard library only. Exit: 0 done, 1 a FAIL or a command that failed, 2 bad arguments.
 """
@@ -393,26 +396,46 @@ def run_child(child, folder, setup):
     return True, out
 
 
-def downstream(parent, chains, src, setup):
-    parent = os.path.abspath(parent)
-    name = plugins_of(parent)[1][0].name
-    files = [os.path.join(parent, "chain.json"), *chains]
+def lists(parent, chains):
+    """The rows of the parent's chain.json and of each --chain file: (beside, children)."""
     beside, children = [], []
-    for file in files:
+    for file in [os.path.join(parent, "chain.json"), *chains]:
         data = read_json(file)
         if data is None:
             raise Fault(f"no {file}")
         beside += data.get("beside") or []
         children += data["children"]
-    children = [c for c in children if c["name"] != name]
+    return beside, children
+
+
+def record_file(parent):
+    return git(parent, "rev-parse", "--path-format=absolute", "--git-path", "claude/downstream.json")
+
+
+def downstream(parent, chains, src, setup):
+    parent = os.path.abspath(parent)
+    name = plugins_of(parent)[1][0].name
+    children = []
     with tempfile.TemporaryDirectory(prefix="chain-") as folder:
         copy_checkout(parent, os.path.join(folder, name))
-        for row in [*beside, *children]:
+        beside, found = lists(parent, chains)
+        while found:
+            # A child that is a parent itself brings its own list.
+            child = found.pop(0)
+            if child["name"] == name or any(child["name"] == c["name"] for c in children):
+                continue
+            to, child["from"] = lay(child["name"], child["repo"], src, folder)
+            children.append(child)
+            if os.path.isfile(os.path.join(to, "chain.json")):
+                more = lists(to, [])
+                beside += more[0]
+                found += more[1]
+        for row in beside:
             if not os.path.isdir(os.path.join(folder, row["name"])):
-                _, row["from"] = lay(row["name"], row["repo"], src, folder)
+                lay(row["name"], row["repo"], src, folder)
+        broken = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             runs = [(c, pool.submit(run_child, c, os.path.join(folder, c["name"]), setup)) for c in children]
-            broken = []
             for child, run in runs:
                 good, out = run.result()
                 last = (out.strip().splitlines() or [""])[-1][:160]
@@ -426,12 +449,28 @@ def downstream(parent, chains, src, setup):
     if git(parent, "status", "--porcelain"):
         print("not recorded: the checkout has uncommitted changes")
         return 0
-    record = git(parent, "rev-parse", "--path-format=absolute", "--git-path", "claude/downstream.json")
+    record = record_file(parent)
     os.makedirs(os.path.dirname(record), exist_ok=True)
     with open(record, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"tree": git(parent, "rev-parse", "HEAD^{tree}"), "children": [c["name"] for c in children],
                    "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}, f)
     print(f"all {len(children)} pass with {name} at {git(parent, 'rev-parse', '--short', 'HEAD')}: recorded")
+    return 0
+
+
+def recorded(parent, commit, chains):
+    parent = os.path.abspath(parent)
+    name = plugins_of(parent)[1][0].name
+    record = read_json(record_file(parent), {})
+    short = git(parent, "rev-parse", "--short", commit)
+    if record.get("tree") != git(parent, "rev-parse", commit + "^{tree}"):
+        print(f"the plugins built on {name} have not passed with {short}")
+        return 1
+    missed = [c["name"] for c in lists(parent, chains)[1] if c["name"] not in [name, *record["children"]]]
+    if missed:
+        print(f"{short} was tried without {', '.join(missed)}")
+        return 1
+    print(f"passed with {', '.join(record['children'])} on {record['at']}")
     return 0
 
 
@@ -453,6 +492,10 @@ def main(argv):
     p.add_argument("--chain", action="append", default=[])
     p.add_argument("--src")
     p.add_argument("--setup", action="store_true")
+    p = commands.add_parser("recorded")
+    p.add_argument("parent", nargs="?", default=".")
+    p.add_argument("--commit", default="HEAD")
+    p.add_argument("--chain", action="append", default=[])
     a = parser.parse_args(argv)
     try:
         if a.command == "check":
@@ -461,6 +504,8 @@ def main(argv):
             return update(a.dry_run)
         if a.command == "follow":
             return follow(a.off, a.yes)
+        if a.command == "recorded":
+            return recorded(a.parent, a.commit, a.chain)
         return downstream(a.parent, a.chain, a.src, a.setup)
     except Fault as fault:
         print(fault, file=sys.stderr)

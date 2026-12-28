@@ -234,6 +234,33 @@ class Chain(unittest.TestCase):
         out = self.downstream("--chain", os.path.join(self.src, "mid", "chain.json"), "--src", self.src)
         self.assertIn("as it stands", out)
 
+    def test_a_child_brings_its_own_children_and_what_their_checks_need(self):
+        self.plugin("tool")
+        self.write("mid", "chain.json", json.dumps({
+            "beside": [{"name": name, "repo": os.path.join(self.src, name)} for name in ("cenk-base", "tool")],
+            "children": [{"name": "leaf", "repo": os.path.join(self.src, "leaf"), "check": "test -d ../mid && test -d ../tool"}]}))
+        self.commit("mid")
+        self.children(mid="true")
+        self.downstream()
+        self.assertEqual(self.record()["children"], ["mid", "leaf"])
+
+    def test_recorded_wants_that_commit_and_every_child(self):
+        repo, more = os.path.join(self.src, "cenk-base"), os.path.join(self.src, "leaf", "chain.json")
+        self.children(mid="true")
+        self.write("leaf", "chain.json", json.dumps({"children": [
+            {"name": "leaf", "repo": os.path.join(self.src, "leaf"), "check": "true"}]}))
+        self.commit("leaf")
+        self.assertIn("have not passed", self.run_chain("recorded", repo, code=1))
+        self.downstream()
+        self.run_chain("recorded", repo)
+        self.assertIn("tried without leaf", self.run_chain("recorded", repo, "--chain", more, code=1))
+        self.downstream("--chain", more)
+        self.run_chain("recorded", repo, "--chain", more)
+        self.write("cenk-base", "rules/common.md", "- Changed.\n")
+        self.commit("cenk-base")
+        self.assertIn("have not passed", self.run_chain("recorded", repo, code=1))
+        self.run_chain("recorded", repo, "--commit", "HEAD~1")
+
     def test_a_check_does_not_see_the_persons_own_folders(self):
         self.env.update(CENK_BASE="/nowhere", CENK_HOME="/nowhere")
         self.children(mid='test -z "${CENK_BASE:-}${CENK_HOME:-}"')
