@@ -49,7 +49,7 @@ BLOCK = 4  # so are this many lines in a row that hold as many characters togeth
 ALLOW = "chain: allow"  # in a comment with the reason: the lines up to the next empty one may equal a parent's
 CHILD_TIMEOUT = 1800
 # The person's own folders and another copy of a parent: a child's check never sees them.
-OWN_ENV = ("CENK_BASE", "CENK_HOME", "CENK_PROFILE", "CENK_WORKBENCH", "CENK_BASE_DIR", "CENK_BASE_SRC")
+OWN_ENV = ("CENK_BASE", "CENK_HOME", "CENK_PROFILE", "CENK_WORKBENCH", "CENK_BASE_DIR", "CENK_BASE_SRC", "CODEGUILD")
 
 
 class Fault(Exception):
