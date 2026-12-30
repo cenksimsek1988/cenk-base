@@ -3,7 +3,7 @@ plugin.json and copies nothing from them. This tool keeps that true, brings a pa
 plugin, and stops a parent's change that breaks a child.
 
 python -I chain.py check [<plugin repository>] [--base <ref>] [--with <checkout>]...
-    PASS, WARN and FAIL lines, exit 1 with a FAIL: marketplace.json lists every ancestor's catalog (Claude Code installs
+    PASS, WARN and FAIL lines, exit 1 with a FAIL: marketplace.json, if any, lists every ancestor's catalog (Claude Code installs
     no parent from a catalog the installed plugin's own does not allow, and does not say so); no text or code copied
     from a parent (a comment "chain: allow <reason>" excuses the lines below it); with --base, a higher version when
     files changed (an install sees a change only by its version).
@@ -239,12 +239,13 @@ def check(repo, base=None, extra=()):
         if lost:
             say("WARN", f"{plugin.name}: not found here, so not checked: {', '.join(lost)}",
                 "put its checkout beside this one, or name it with --with")
+        # Without a marketplace.json here the plugin is listed in a catalog elsewhere, whose own file names the others.
         allowed = set(market.get("allowCrossMarketplaceDependenciesOn") or []) | {market.get("name")}
-        missing = sorted({catalog for _, catalog, _ in line if catalog and catalog not in allowed})
+        missing = sorted({catalog for _, catalog, _ in line if market and catalog and catalog not in allowed})
         if missing:
             say("FAIL", f"{plugin.name}: marketplace.json does not allow the catalog of every ancestor",
                 "add to allowCrossMarketplaceDependenciesOn: " + ", ".join(missing))
-        elif line:
+        elif line and market:
             say("PASS", f"{plugin.name}: the catalog of every ancestor found is allowed ({', '.join(r[0] for r in line)})")
         rows = [row for _, _, parent in line if parent for row in copies(plugin, parent)]
         if rows:

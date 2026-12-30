@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2 (2026-12-30)
+
+- `chain.py check` asks a plugin without a `marketplace.json` for no list of allowed catalogs: the catalog that lists the plugin holds it.
+
 ## 0.8.1 (2026-12-30)
 
 - `lib/writes.py`: `find ... -exec` with a program that only reads (`READERS`: cat, grep, head, sed without -i, ...) is no write any more: `find src -name X.java -exec cat {} \;` passes the source guard and the workbench's plan gate, which refused it. Every other program there still counts, on the searched folder.

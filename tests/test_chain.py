@@ -88,6 +88,12 @@ class Chain(unittest.TestCase):
             {"name": "leaf", "allowCrossMarketplaceDependenciesOn": ["mid"], "plugins": [{"name": "leaf", "source": "./"}]}))
         self.assertIn("add to allowCrossMarketplaceDependenciesOn: cenk-base", self.check("leaf", code=1))
 
+    def test_a_plugin_listed_in_a_catalog_elsewhere_has_no_such_list(self):
+        os.remove(os.path.join(self.src, "leaf", ".claude-plugin", "marketplace.json"))
+        out = self.check("leaf")
+        self.assertNotIn("catalog", out)
+        self.assertIn("nothing copied from a parent", out)
+
     def test_a_copied_rule_and_copied_code_are_found(self):
         self.write("leaf", "rules.md", "# Mine\n\n" + RULE + "\n")
         self.write("leaf", "tool.py", "import sys\n\n\n" + CODE)
