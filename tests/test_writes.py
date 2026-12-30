@@ -67,6 +67,10 @@ class Writes(unittest.TestCase):
             "cp a b c": ["c"], "mv a b": ["a", "b"], "rm -rf x y": ["x", "y"], "sed -i s/a/b/ f.py": ["s/a/b/", "f.py"],
             "perl -pi -e s/a/b/ f": ["f"], "dd if=/dev/zero of=img": ["img"], "curl -o page https://e.x": ["page"],
             "tar -xf a.tar -C out": ["out"], "find . -name '*.pyc' -delete": ["."], "sudo rm x": ["x"],
+            "find a b -exec rm {} \\;": ["a", "a", "b", "b"], "find . \\( -name a -o -name b \\) -delete": ["."],
+            "find src -exec cat {} \\; -exec ./fix {} ';'": ["src"], "find src -name x -fprint list": ["list"],
+            "find src -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} +": ["src", "s/a/b/"],
+            "find -L src -exec cp {} out \\; && touch y": ["src", "out", "y"],
             "X=1 rm x": ["x"], "if true; then rm x; fi": ["x"],
         }
         for command, expected in cases.items():
@@ -74,7 +78,8 @@ class Writes(unittest.TestCase):
 
     def test_reads(self):
         for command in ("cat a", "ls", "grep -rn x .", "sed -n 1,5p x", "echo hi 2>&1", "cat < in.txt",
-                        "python3 -I scripts/run.py --env e", "diff a b", "cat <<EOF\nrm -rf src\nEOF"):
+                        "python3 -I scripts/run.py --env e", "diff a b", "find src -name X.java -exec cat {} \\; ; ls src",
+                        "find . \\( -name a -o -name b \\) -exec grep -n rm {} +", "find src -name x", "cat <<EOF\nrm -rf src\nEOF"):
             self.assertFalse(bash(command).paths, command)
 
     def test_cd_and_subshells(self):

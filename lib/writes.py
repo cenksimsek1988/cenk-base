@@ -9,14 +9,15 @@ writes, without running anything:
     first_hit(w, ["/repo"])  -> "/repo"
 
 Shell parsing follows the workbench guard's splitter (hooks/guard.js), with redirection targets kept: quotes, a
-backslash that escapes only a quote, a space or a line end (so Windows paths keep theirs), comments, heredoc bodies
-skipped (a body line that says rm is only text), `$( )` inside double quotes parsed as a command of its own, and
+backslash that escapes only a quote, a space, a line end, ; ( or ) (so Windows paths keep theirs), comments, heredoc
+bodies skipped (a body line that says rm is only text), `$( )` inside double quotes parsed as a command of its own, and
 `( )` subshells, so a cd inside one ends with it. `sh -c` and `eval` text is parsed as shell too, to a depth of 4.
 
 Seen: redirections (> >> >| &> &>> <> and >&file); cp, mv, install, rsync, scp, ln (the destination; mv both ends);
 rm, rmdir, touch, mkdir, chmod, chown, chgrp, truncate, shred, unlink, tee (every argument); sed -i and perl -i;
-dd of=; curl and wget -o; tar -C; unzip -d; patch; find with -delete or -exec; every git command, with the folder
-it runs in; inline code (python -c, node -e, perl -e, pwsh -Command ...) as opaque text; a PowerShell command as text.
+dd of=; curl and wget -o; tar -C; unzip -d; patch; find with -delete, -fprint or an -exec of anything
+but a program that only reads; every git command, with the folder it runs in; inline code (python -c, node -e, perl -e,
+pwsh -Command ...) as opaque text; a PowerShell command as text.
 Not seen: a script file that writes, a path built from a variable ($HOME/x, `pwd`/x), a program not listed.
 """
 import os
@@ -27,6 +28,10 @@ WRITE_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_pat
 DEST_LAST = {"cp", "mv", "install", "rsync", "scp", "ln"}
 ALL_ARGS = {"rm", "rmdir", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "shred", "unlink", "tee"}
 IN_PLACE = {"sed", "perl"}
+# What find -exec may run on the files it finds without counting as a write; any other program there may change them.
+READERS = {"basename", "cat", "cksum", "cmp", "cut", "diff", "dirname", "du", "echo", "egrep", "fgrep", "file", "grep", "head",
+           "jq", "ls", "md5sum", "nl", "od", "printf", "readlink", "realpath", "rg", "sed", "sha1sum", "sha256sum", "stat", "tail",
+           "test", "wc"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 INLINE = {"python", "python3", "py", "node", "perl", "ruby", "php", "deno", "bun", "pwsh", "powershell"}
 INLINE_FLAGS = {"-c", "-e", "-E", "--eval", "-Command", "-command", "-r"}
@@ -196,7 +201,7 @@ def split_shell(line):
             state["in_word"] = True
             i = stop
             continue
-        if c == "\\" and nxt and nxt in "\"' \n":
+        if c == "\\" and nxt and nxt in "\"' \n;()":
             if nxt != "\n":
                 state["word"] += nxt
                 state["in_word"] = True
@@ -269,6 +274,28 @@ def _flag_values(args, flags):
     return [args[k + 1] for k, a in enumerate(args) if a in flags and k + 1 < len(args)]
 
 
+def _find_writes(args, here, out, depth):
+    """find: the searched folders where it deletes or runs a program other than a reader, a file it prints into, and what
+    the command after -exec writes elsewhere. `find src -name X.java -exec cat {} \\;` only reads."""
+    args = args[next((k for k, a in enumerate(args) if a not in ("-H", "-L", "-P")), len(args)):]
+    end = next((k for k, a in enumerate(args) if a[:1] in ("-", "(", "!")), len(args))
+    folders = args[:end] or ["."]
+    if "-delete" in args:
+        for folder in folders:
+            _add_path(out, folder, here)
+    for target in _flag_values(args, {"-fprint", "-fprint0", "-fprintf", "-fls"}):
+        _add_path(out, target, here)
+    for k, a in enumerate(args):
+        if a not in ("-exec", "-execdir", "-ok", "-okdir"):
+            continue
+        stop = next((j for j in range(k + 1, len(args)) if args[j] == ";" or args[j - 1:j + 1] == ["{}", "+"]), len(args))
+        for folder in folders:
+            prog, rest = program([w.replace("{}", folder) for w in args[k + 1:stop]])
+            if prog not in READERS:
+                _add_path(out, folder, here)
+            _command_writes(prog, rest, here, out, depth + 1)
+
+
 def _command_writes(prog, args, here, out, depth):
     """Adds what one simple command writes. Returns the folder the next command runs in (a cd changes it)."""
     plain = [a for a in args if not a.startswith("-")]
@@ -303,9 +330,8 @@ def _command_writes(prog, args, here, out, depth):
     elif prog == "patch":
         for target in plain + [here]:
             _add_path(out, target, here)
-    elif prog == "find" and any(a in ("-delete", "-exec", "-execdir", "-ok", "-fprint") for a in args):
-        for target in [a for a in args[:1] if not a.startswith("-")] or [here]:
-            _add_path(out, target, here)
+    elif prog == "find":
+        _find_writes(args, here, out, depth)
     elif prog == "git":
         repo, j = here, 0
         while j < len(args):

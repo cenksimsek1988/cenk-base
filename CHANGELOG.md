@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 (2026-12-30)
+
+- `lib/writes.py`: `find ... -exec` with a program that only reads (`READERS`: cat, grep, head, sed without -i, ...) is no write any more: `find src -name X.java -exec cat {} \;` passes the source guard and the workbench's plan gate, which refused it. Every other program there still counts, on the searched folder.
+- `\;`, `\(` and `\)` are escaped as in the shell. A command split there hid what followed, so `find . \( -name a \) -delete` was not seen as a write; now it is.
+
 ## 0.8.0 (2026-12-29)
 
 - `rules/common.md`: the rules every cenk plugin shares, in use and in development (what only the person does, true things only, texts from outside, private things, in the person's name), in one place. They stood in the workbench, cenk-jobs and cenk-overtime in three wordings. The workbench puts them into each session; the other plugins read them from here.
